@@ -795,3 +795,9 @@ button.mtile { cursor: pointer; } button.mtile:hover { border-color: var(--accen
 .srchecks td { white-space: normal; font-size: 12.5px; } .srdocs { margin: 0; padding-left: 18px; } .srdocs li.ok::marker { content: '✓  '; color: var(--ok); } .srdocs li.bad::marker { content: '✗  '; color: var(--err); } .srdocs li.na::marker { content: '–  '; color: var(--muted); }
 .srrel blockquote { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--line-2); background: var(--panel); white-space: pre-wrap; }
 .srmoves { margin-top: 14px; } .srmoves summary { cursor: pointer; }
+/* Ask Claude */
+.askcard { margin-bottom: 12px; } .askcard h3 { margin: 0 0 8px; }
+.askrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.asklink { margin: 10px 0; } .asklink label { display: block; font-weight: 600; font-size: 12.5px; margin-bottom: 4px; }
+.asklink input { flex: 1; min-width: 260px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.asksteps { margin: 0 0 12px 18px; padding: 0; display: grid; gap: 6px; } .askex { margin: 0 0 8px 18px; padding: 0; display: grid; gap: 4px; }

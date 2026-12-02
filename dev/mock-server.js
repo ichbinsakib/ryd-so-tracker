@@ -97,7 +97,30 @@ function scMock(rq) {
   return { ok: false, code: 'BAD_REQUEST', error: 'Not available in the mock.' };
 }
 
+// Claude connector stub: same protocol module as production, on the synthetic sheet (any role from the link: /mcp/<64 hex>)
+const mockLinks = new Map();   // token -> role
+function mcpMock(req, res, token) {
+  if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); return res.end(); }
+  const role = mockLinks.get(token);
+  if (!role) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'This connector link is not valid any more.' } })); }
+  let body = ''; req.on('data', (c) => { body += c; });
+  req.on('end', async () => {
+    const Mcp = require('../backend/Mcp.js'), Core = require('../backend/Core.js');
+    const today = new Date().toISOString().slice(0, 10), tok = role === 'admin' ? 'tok-admin' : 'tok-editor';
+    const ctx = { role, email: role + '@example.com', today, now: Date.now(), fields: Core.FIELDS, data: {
+      orders: async () => Service.handle(sheet, { idToken: 'tok-admin', action: 'dashboard', includeClosed: true, today, fresh: true }).rows,
+      order: async (so) => { const r = Service.handle(sheet, { idToken: tok, action: 'findSO', so_no: so }); return r.ok ? r.records[0] : null; },
+      subcon: async () => Sub.build(scLines, today, undefined, scEvents),
+      review: async () => srMock() } };
+    let out; try { out = await Mcp.handle(JSON.parse(body), ctx); } catch (e) { out = { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }; }
+    if (out === null) { res.writeHead(202); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(out));
+  });
+}
+
 http.createServer((req, res) => {
+  const mcp = req.url.match(/^\/mcp\/([0-9a-f]{64})\/?$/);
+  if (mcp) return mcpMock(req, res, mcp[1]);
   if (req.method === 'POST' && req.url === '/api') {
     let body = '';
     req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
@@ -105,6 +128,13 @@ http.createServer((req, res) => {
       let out;
       try {
         const rq = JSON.parse(body);
+        if (String(rq.action || '').startsWith('mcpLink')) {   // Ask Claude page: links point at this mock server
+          const role = rq.idToken === 'tok-admin' ? 'admin' : rq.idToken === 'tok-viewer' ? 'viewer' : 'editor';
+          if (rq.action === 'mcpLinkCreate') { const t = require('crypto').randomBytes(32).toString('hex'); mockLinks.set(t, role); out = { ok: true, url: 'http://127.0.0.1:' + (Number(process.env.PORT) || 5173) + '/mcp/' + t }; }
+          else if (rq.action === 'mcpLinkRevoke') { mockLinks.clear(); out = { ok: true, active: false }; }
+          else out = { ok: true, active: mockLinks.size > 0, created_at: null, last_used_at: null };
+          res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(out));
+        }
         out = rq.action === 'stGet' || rq.action === 'stUpload' ? stMock(rq) : (String(rq.action || '').startsWith('pu') || String(rq.action || '').startsWith('sr')) ? puMock(rq) : String(rq.action || '').startsWith('sc') ? scMock(rq) : Service.handle(sheet, rq);
       } catch (e) { out = { ok: false, code: 'BAD_REQUEST', error: 'Bad JSON' }; }
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(out));

@@ -862,6 +862,86 @@ async function srAction(req: any, email: string, role: string | null) {
   return fail('BAD_REQUEST', 'Unknown action.');
 }
 
+// ---------- Claude connector (MCP, read-only). Each person gets a personal link from the Ask Claude page and adds it in
+// claude.ai; requests to <function url>/mcp/<secret> are answered here with that person's role (backend/Mcp.js).
+const FUNCTION_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/$/, '') + '/functions/v1/api';
+const mcpCache = new Map<string, { email: string; exp: number }>();
+const localToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });   // CAMCO is in Sayre, PA
+
+async function mcpLinkAction(req: any, email: string) {
+  const mine = () => sb.from('mcp_links').select('created_at,last_used_at').eq('email', email).is('revoked_at', null).order('created_at', { ascending: false }).limit(1);
+  if (req.action === 'mcpLinkStatus') {
+    const r = must(await mine() as any) as any[];
+    return { ok: true, active: r.length > 0, created_at: r[0] ? r[0].created_at : null, last_used_at: r[0] ? r[0].last_used_at : null };
+  }
+  if (req.action === 'mcpLinkCreate') {
+    // a new link replaces the previous one (only one live link per person); the secret is shown once and stored hashed
+    await sb.from('mcp_links').update({ revoked_at: new Date().toISOString() }).eq('email', email).is('revoked_at', null);
+    const bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
+    const token = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const ins = await sb.from('mcp_links').insert({ token_hash: await sha256hex(token), email });
+    if (ins.error) return fail('SERVER_ERROR', ins.error.message);
+    mcpCache.clear();
+    await sb.from('app_audit').insert({ user_email: email, field: 'CLAUDE CONNECTOR LINK', new_value: 'created (previous link revoked)' });
+    return { ok: true, url: FUNCTION_URL + '/mcp/' + token };
+  }
+  if (req.action === 'mcpLinkRevoke') {
+    await sb.from('mcp_links').update({ revoked_at: new Date().toISOString() }).eq('email', email).is('revoked_at', null);
+    mcpCache.clear();
+    await sb.from('app_audit').insert({ user_email: email, field: 'CLAUDE CONNECTOR LINK', new_value: 'revoked' });
+    return { ok: true, active: false };
+  }
+  return fail('BAD_REQUEST', 'Unknown action.');
+}
+
+async function mcpEmail(token: string) {
+  const hit = mcpCache.get(token);
+  if (hit && hit.exp > Date.now()) return hit.email;
+  const rows = must(await sb.from('mcp_links').select('email,last_used_at').eq('token_hash', await sha256hex(token)).is('revoked_at', null).limit(1) as any) as any[];
+  if (!rows.length) return null;
+  mcpCache.set(token, { email: rows[0].email, exp: Date.now() + 60_000 });
+  const last = Date.parse(rows[0].last_used_at || '');
+  if (isNaN(last) || Date.now() - last > 10 * 60_000) await sb.from('mcp_links').update({ last_used_at: new Date().toISOString() }).eq('token_hash', await sha256hex(token));
+  return rows[0].email as string;
+}
+
+async function handleMcp(request: Request, token: string) {
+  const json = (obj: unknown, status = 200) => new Response(obj === null ? null : JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });   // no server-sent event stream
+  const email = await mcpEmail(token);
+  if (!email) return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'This connector link is not valid any more. Create a new one on the Ask Claude page of the app.' } }, 401);
+  const { users, cfg } = await loadUsersAndConfig();
+  const role = SOCore.roleFor(email, cfg.editors, cfg.viewers, cfg.admins, users);
+  if (!role) return json({ jsonrpc: '2.0', id: null, error: { code: -32003, message: 'This account no longer has access to the app.' } }, 403);
+  let msg: any;
+  try { const body = await request.text(); if (body.length > 100_000) throw new Error('too big'); msg = JSON.parse(body); }
+  catch (_e) { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
+  if (Array.isArray(msg)) return json({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Batches are not supported' } }, 400);
+  const today = localToday();
+  let orders: any[] | null = null;
+  const ctx = {
+    role, email, today, now: Date.now(), fields: SOCore.FIELDS,
+    data: {
+      // every SO the person may see (closed included), with lifecycle, time in status and missing fields
+      orders: async () => {
+        if (orders) return orders;
+        const r = SOService.handle(SOPg.create(await prefetch({ action: 'mySOs' }, email, role, users, cfg)).adapter, { action: 'mySOs', includeClosed: true, today, idToken: 'connector' });
+        if (!r || !r.ok) throw new Error((r && r.error) || 'Could not read the shop orders.');
+        orders = r.rows; return orders as any[];
+      },
+      order: async (so: string) => {
+        const r = SOService.handle(SOPg.create(await prefetch({ action: 'findSO', so_no: so }, email, role, users, cfg)).adapter, { action: 'findSO', so_no: so, idToken: 'connector' });
+        return r && r.ok && r.records.length ? r.records[0] : null;
+      },
+      subcon: async () => { const r: any = await subconAction({ action: 'scList', today }, email, role); if (!r.ok) throw new Error(r.error || 'Could not read the subcontract orders.'); return r; },
+      review: async () => { const r: any = await srAction({ action: 'srList' }, email, role); if (!r.ok) throw new Error(r.error || 'Could not read the SO reviews.'); return r; }
+    }
+  };
+  const res = await SOMcp.handle(msg, ctx);
+  if (msg && msg.method === 'tools/call') await sb.from('app_audit').insert({ user_email: email, field: 'CLAUDE CONNECTOR', new_value: String(msg.params && msg.params.name) + ' ' + JSON.stringify((msg.params && msg.params.arguments) || {}).slice(0, 300) });
+  return res === null ? new Response(null, { status: 202 }) : json(res);
+}
+
 async function handleRequest(req: any) {
   if (req && req.action === 'statusReminders') return await statusReminders(req);
   if (req && req.action === 'login') return await login(req);
@@ -874,6 +954,7 @@ async function handleRequest(req: any) {
   const { users, cfg } = await loadUsersAndConfig();
   const role = SOCore.roleFor(email, cfg.editors, cfg.viewers, cfg.admins, users);
   if (req.action === 'changePassword' && role) return await changePassword(email, req);
+  if (typeof req.action === 'string' && req.action.startsWith('mcpLink')) return role ? await mcpLinkAction(req, email) : fail('FORBIDDEN', 'No access.');
 
   if (typeof req.action === 'string' && req.action.startsWith('sc')) return await subconAction(req, email, role);
   if (typeof req.action === 'string' && req.action.startsWith('lg')) return await logAction(req, email, role);
@@ -906,6 +987,9 @@ async function handleRequest(req: any) {
 }
 
 Deno.serve(async (request: Request) => {
+  // the Claude connector: <function url>/mcp/<64-hex secret>
+  const mcp = new URL(request.url).pathname.match(/\/mcp\/([0-9a-f]{64})\/?$/);
+  if (mcp) { try { return await handleMcp(request, mcp[1]); } catch (e: any) { console.error('MCP error', e && e.message); return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Server error' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }); } }
   const origin = request.headers.get('origin');
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) });
   if (request.method !== 'POST') return reply({ ok: true, service: 'Shop Order Tracking Details API', note: 'POST requests with a Google ID token are required.' }, origin);

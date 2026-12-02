@@ -41,7 +41,7 @@
   }
   const tabForStage = (n) => { const i = tabList().findIndex((t) => t[1].includes(n)); return i < 0 ? 0 : i; };
   const PEOPLE_KEYS = ['champion', 'req_by', 'owner', 'quote_approved_by'];
-  const VIEWS = ['view-loading', 'view-users', 'view-login', 'view-home', 'view-admin', 'view-new', 'view-detail', 'view-subcon', 'view-dash', 'view-scdetail', 'view-bpo', 'view-sotracker', 'view-soreview'];
+  const VIEWS = ['view-loading', 'view-users', 'view-login', 'view-home', 'view-admin', 'view-new', 'view-detail', 'view-subcon', 'view-dash', 'view-scdetail', 'view-bpo', 'view-sotracker', 'view-soreview', 'view-ask'];
 
   // ---------- helpers
   function el(tag, attrs, ...kids) {
@@ -84,8 +84,8 @@
     const hide = id === 'view-login' || id === 'view-loading';
     $('sidenav').hidden = hide; document.body.classList.toggle('has-nav', !hide); $('nav-burger').hidden = hide; document.body.classList.remove('nav-open');
     $('crumb').textContent = hide ? '' : id === 'view-subcon' ? (SC.section === 'leads' ? 'Planning › Lead Time Calculation' : SC.section === 'price' ? 'Planning › Price Increase Tracking' : 'Subcontractor') : (CRUMBS[id] || '');
-    const on = id === 'view-scdetail' || id === 'view-bpo' ? 'nav-subcon' : id === 'view-subcon' ? (SC.section === 'leads' ? 'nav-lead' : SC.section === 'price' ? 'nav-price' : 'nav-subcon') : id === 'view-dash' ? 'nav-dash' : id === 'view-sotracker' ? 'nav-sotracker' : id === 'view-soreview' ? 'nav-soreview' : 'nav-inhouse';
-    ['nav-dash', 'nav-inhouse', 'nav-subcon', 'nav-lead', 'nav-sotracker', 'nav-price', 'nav-soreview'].forEach((n) => { $(n).classList.toggle('on', n === on); if (n === on) $(n).setAttribute('aria-current', 'page'); else $(n).removeAttribute('aria-current'); });
+    const on = id === 'view-scdetail' || id === 'view-bpo' ? 'nav-subcon' : id === 'view-subcon' ? (SC.section === 'leads' ? 'nav-lead' : SC.section === 'price' ? 'nav-price' : 'nav-subcon') : id === 'view-dash' ? 'nav-dash' : id === 'view-sotracker' ? 'nav-sotracker' : id === 'view-soreview' ? 'nav-soreview' : id === 'view-ask' ? 'nav-ask' : 'nav-inhouse';
+    ['nav-dash', 'nav-inhouse', 'nav-subcon', 'nav-lead', 'nav-sotracker', 'nav-price', 'nav-soreview', 'nav-ask'].forEach((n) => { $(n).classList.toggle('on', n === on); if (n === on) $(n).setAttribute('aria-current', 'page'); else $(n).removeAttribute('aria-current'); });
   }
   function toast(msg, isErr) {
     const t = $('toast'); t.textContent = msg; t.className = 'toast' + (isErr ? ' err' : ''); t.hidden = false;
@@ -2649,6 +2649,54 @@
     toast(r.ok ? (r.message || 'Confirmed: the folder moves on the next run of the review PC.') : (r.error || 'Could not confirm.'), !r.ok);
     if (r.ok) loadSoReview();
   }
+  // ---------- Ask Claude: a personal, read-only connector link for claude.ai (backend/Mcp.js)
+  const ASK = { url: '' };
+  async function openAsk() {
+    if (!state.token || !state.role) return;
+    if (!(await leaveGuard())) return;
+    show('view-ask');
+    $('ask-body').replaceChildren(el('div', { class: 'card muted', text: 'Loading…' }));
+    const r = await api('mcpLinkStatus');
+    if ($('view-ask').hidden) return;
+    if (!r.ok) { if (r.code === 'UNAUTHENTICATED') return showLogin(r.error); $('ask-body').replaceChildren(el('div', { class: 'card', text: r.error || 'Could not load.' })); return; }
+    renderAsk(r);
+  }
+  function renderAsk(st) {
+    const when = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
+    const linkBox = ASK.url ? el('div', { class: 'asklink' },
+      el('label', { for: 'ask-url', text: 'Your personal connector link (shown only now: copy it into claude.ai)' }),
+      el('div', { class: 'askrow' }, el('input', { id: 'ask-url', type: 'text', readonly: true, value: ASK.url, onclick: (e) => e.target.select() }),
+        el('button', { class: 'btn btn-primary', type: 'button', text: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(ASK.url); toast('Link copied.'); } catch (e) { $('ask-url').select(); toast('Press Ctrl+C to copy.', true); } } })),
+      el('p', { class: 'small tone-bad', text: 'Treat it like a password: anyone with this link can read the app data you can see. Do not share it.' })) : '';
+    const status = st.active
+      ? el('p', {}, el('span', { class: 'badge sc-ok', text: 'Connected link active' }), ' created ' + when(st.created_at) + ' · last used ' + when(st.last_used_at))
+      : el('p', {}, el('span', { class: 'badge sc-muted', text: 'No link yet' }));
+    const create = el('button', { class: 'btn' + (st.active ? '' : ' btn-primary'), type: 'button', text: st.active ? 'Create a new link (replaces the old one)' : 'Create my connector link', onclick: async () => {
+      if (st.active && !(await confirmDialog('Replace your connector link?', el('p', { text: 'Your current link stops working right away. You will paste the new link into claude.ai (edit the connector, or remove it and add it again).' }), 'Create new link', false))) return;
+      const r = await api('mcpLinkCreate'); if (!r.ok) { toast(r.error || 'Could not create the link.', true); return; }
+      ASK.url = r.url; renderAsk({ active: true, created_at: new Date().toISOString(), last_used_at: null });
+    } });
+    const revoke = st.active ? el('button', { class: 'btn btn-danger', type: 'button', text: 'Turn off my link', onclick: async () => {
+      if (!(await confirmDialog('Turn off your connector link?', el('p', { text: 'Claude will no longer be able to read the app for you until you create a new link.' }), 'Turn off', true))) return;
+      const r = await api('mcpLinkRevoke'); if (!r.ok) { toast(r.error || 'Could not turn it off.', true); return; }
+      ASK.url = ''; renderAsk({ active: false }); toast('Link turned off.');
+    } }) : '';
+    const step = (n, title, ...body) => el('li', {}, el('b', { text: title }), ...body);
+    const examples = ['Which RFS SOs have waited more than 48 hours?', 'What is missing on SO 25845?', 'Summarize the open IR shop orders by stage.', 'What is still to arrive on BPO-003, and is anything late?', 'Which SOs are due in the next 14 days and not released?'].concat(state.role === 'admin' ? ['Which SOs failed the SO Review, and what needs correcting?'] : []);
+    $('ask-body').replaceChildren(
+      el('section', { class: 'card askcard' }, el('h3', { text: 'Your connector link' }), status, linkBox, el('div', { class: 'askrow' }, create, revoke)),
+      el('section', { class: 'card askcard' }, el('h3', { text: 'Set it up once in claude.ai' }), el('ol', { class: 'asksteps' },
+        step(1, 'Create your link above and copy it.'),
+        step(2, 'In claude.ai open Settings → Connectors → Add custom connector.', el('br'), el('span', { class: 'muted small', text: 'On a Team plan, an Owner may need to allow custom connectors first.' })),
+        step(3, 'Name it "CAMCO SO Tracking", paste the link as the URL and click Add. Leave the OAuth fields empty.'),
+        step(4, 'In a new chat, pick Claude Sonnet 5.5 in the model menu and turn on "CAMCO SO Tracking" in the tools (+) menu.'),
+        step(5, 'Ask in plain words. Claude can only read: make changes here in the app.')),
+        el('a', { class: 'btn btn-primary', href: 'https://claude.ai/new', target: '_blank', rel: 'noopener', text: 'Open claude.ai ↗' })),
+      el('section', { class: 'card askcard' }, el('h3', { text: 'Try asking' }), el('ul', { class: 'askex' }, ...examples.map((q) => el('li', { text: q }))),
+        el('p', { class: 'muted small', text: 'Claude sees what your account can see in this app' + (state.role === 'admin' ? ', including SO Review results' : '') + '. Questions use your own Claude plan; each lookup is logged in the app.' })));
+  }
+  $('nav-ask').onclick = openAsk;
+
   $('nav-soreview').onclick = openSoReview;
   $('sr-reload').onclick = loadSoReview;
   $('sr-run').onclick = async () => {
