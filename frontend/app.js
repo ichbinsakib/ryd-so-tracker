@@ -590,6 +590,20 @@
     return el('span', { class: 'bpct ' + tone, title: 'SO release ' + v + '% complete' }, el('b', { text: v + '%' }), el('span', { class: 'pbar ' + tone }, el('span', { style: 'width:' + v + '%' })));
   }
   // the SO's current stage first (what to fill in now), then the stages before it, then the ones after
+  // copy one stage table as tab-separated text: pastes as a table into Excel, Google Sheets, Outlook or Word
+  async function copyStage(title, rows) {
+    const cell = (v) => String(v === null || v === undefined ? '' : v).replace(/[\t\r\n]+/g, ' ').trim();
+    const head = ['SO #', 'Part', 'Customer', 'Qty', 'Status', 'Next action', 'Complete %', 'Missing fields', 'Who', 'Do by', 'Material', 'Time in status', 'Due'];
+    const lines = [head.join('\t')].concat(rows.map((r) => {
+      const lc = r.lc || {}, mine = lc.owner === 'me', by = mine ? lc.actionDate : lc.followup;
+      const h = r.statusSince && !isNaN(Date.parse(r.statusSince)) ? Math.floor((Date.now() - Date.parse(r.statusSince)) / 3600000) : null;
+      return [norm(r.so_no) || 'Part check', norm(r.part_no), norm(r.customer), norm(r.qty), norm(r.status), lc.next || '', r.soBar === null || r.soBar === undefined ? '' : Math.round(r.soBar) + '%',
+        missingOrdered(r.missing, r).map(fieldShort).join(', '), mine ? 'You' : (lc.waitingOn || ''), by || '', lc.matStatus || '',
+        h === null ? '' : (h >= 24 ? Math.floor(h / 24) + ' d ' + (h % 24) + ' h' : h + ' h'), norm(r.due)].map(cell).join('\t');
+    }));
+    try { await navigator.clipboard.writeText(lines.join('\n')); toast(rows.length + ' row' + (rows.length === 1 ? '' : 's') + ' of ' + title + ' copied: paste into Excel or an email.'); }
+    catch (e) { toast('Copy was blocked by the browser. Use Export CSV instead.', true); }
+  }
   function missingOrdered(keys, r) {
     const tabs = tabList(), cur = r && r.lc ? tabForStage(r.lc.stage) : 0, rank = {};
     tabs.forEach(([, , ks], i) => { const pri = i === cur ? 0 : i < cur ? 1 : 2; ks.forEach((k, j) => { rank[k] = pri * 1000 + i * 100 + j; }); });
@@ -652,10 +666,11 @@
     const BCOLS = ['SO #', 'Part', 'Qty', 'Next action', 'Complete', 'Missing fields', 'Who', 'Do by', 'Material', 'Time in status', 'Due', ''];
     const mpillB = (m) => el('span', { class: 'badge ' + (m === 'Late' ? 'sc-bad' : m === 'At Risk' ? 'sc-warn' : m === 'Unknown' ? 'sc-muted' : 'sc-ok'), text: m });
     const sec = groups.filter(([, g]) => g.length).map(([title, g]) => el('section', { class: 'bstage' },
-      el('h3', {}, title, el('b', { text: String(g.length) }), g.some(isMine) ? el('span', { class: 'badge sc-warn', text: g.filter(isMine).length + ' need you' }) : ''),
+      el('h3', {}, title, el('b', { text: String(g.length) }), g.some(isMine) ? el('span', { class: 'badge sc-warn', text: g.filter(isMine).length + ' need you' }) : '',
+        el('button', { class: 'btn btn-sm bcopy', type: 'button', text: 'Copy', title: 'Copy this table (paste into Excel, Sheets or an email)', onclick: () => copyStage(title, g) })),
       el('div', { class: 'brow bhead', 'aria-hidden': 'true' }, ...BCOLS.map((h, i) => el('span', { class: 'bc' + i, text: h }))),
       ...g.map((r) => { const lc = r.lc, d = rowDue(r), mine = lc && lc.owner === 'me', by = lc ? (mine ? lc.actionDate : lc.followup) : '';
-        return el('div', { class: 'brow' + (lc && lc.reasons.some((x) => x.level === 'crit') ? ' crit' : ''), tabindex: 0, onclick: () => openById(r.id), onkeydown: (e) => { if (e.key === 'Enter') openById(r.id); } },
+        return el('div', { class: 'brow' + (lc && lc.reasons.some((x) => x.level === 'crit') ? ' crit' : ''), tabindex: 0, onclick: openRow(r.id), onkeydown: (e) => { if (e.key === 'Enter') openById(r.id); } },
           el('span', { class: 'bc0 bso' }, el('b', { text: norm(r.so_no) || 'Part check' })),
           el('span', { class: 'bc1 bpart' }, el('span', { text: norm(r.part_no) || '—' }), el('small', { text: norm(r.customer) })),
           el('span', { class: 'bc2 bnum', text: norm(r.qty) ? Number(norm(r.qty).replace(/,/g, '')).toLocaleString() : '—' }),
@@ -694,7 +709,7 @@
     const mpill = (m) => el('span', { class: 'badge ' + (m === 'Late' ? 'sc-bad' : m === 'At Risk' ? 'sc-warn' : m === 'Unknown' ? 'sc-muted' : 'sc-ok'), text: m });
     if (!slice.length) body.replaceChildren(el('tr', {}, el('td', { colspan: 8, class: 'muted', text: state.dash && state.dash.rows.length ? 'No SOs match your filter.' : 'No open SOs.' })));
     else body.replaceChildren(...slice.map((r) => { const lc = r.lc, att = lc && lc.reasons.some((x) => x.level === 'crit') ? 'crit' : lc && lc.reasons.length ? 'warn' : 'ok';
-      return el('tr', { tabindex: 0, onclick: () => openById(r.id), onkeydown: (e) => { if (e.key === 'Enter') openById(r.id); } },
+      return el('tr', { tabindex: 0, onclick: openRow(r.id), onkeydown: (e) => { if (e.key === 'Enter') openById(r.id); } },
         el('td', {}, el('span', { class: 'dot sc-dot-' + att, title: att === 'crit' ? 'Critical' : att === 'warn' ? 'Needs attention' : 'On track' })),
         el('td', {}, el('div', { class: 'cell2' }, el('span', {}, el('b', { text: norm(r.so_no) || 'Part check' }), el('span', { class: 'muted', text: '  ' + norm(r.part_no) })), el('small', { text: [norm(r.customer), norm(r.qty) ? norm(r.qty) + ' pcs' : ''].filter(Boolean).join(' · ') }))),
         el('td', {}, el('div', { class: 'cell2' }, el('span', { class: 'stagepill', text: r.stage || '—' }), el('small', { text: lc ? lc.status : norm(r.status) }))),
@@ -720,6 +735,9 @@
     staleDash(); toast('SO deleted.'); state.dirty = false; state.current = null; updateSaveBar();
     if (canSeeAll()) loadDashboard(true); else goHome();
   }
+  // a click that only finished selecting text (to copy it) does not open anything
+  const selecting = () => { const t = window.getSelection ? String(window.getSelection()) : ''; return t.trim().length > 0; };
+  const openRow = (id) => () => { if (!selecting()) openById(id); };
   async function openById(id) {
     const r = await api('get', { id });
     if (!r.ok) { toast(r.error || 'Could not open the SO.', true); return; }
@@ -2599,7 +2617,7 @@
     const r = x.review || {}, s = r.summary || {}, dis = r.discrepancies || [], open = SR.open.has(x.so_no);
     const rel = SR_REL[x.release_status] || [x.release_status, 'sc-muted'];
     const tr = el('tr', { class: 'srrow' + (open ? ' open' : '') + (x.needs_attention ? ' attn' : ''), tabindex: 0, title: 'Show every check for SO ' + x.so_no,
-      onclick: () => { if (SR.open.has(x.so_no)) SR.open.delete(x.so_no); else SR.open.add(x.so_no); renderSoReview(); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+      onclick: () => { if (selecting()) return; if (SR.open.has(x.so_no)) SR.open.delete(x.so_no); else SR.open.add(x.so_no); renderSoReview(); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
       el('td', {}, el('b', { text: x.so_no }), el('small', { class: 'muted', text: ' ' + (x.customer_folder || '') })), el('td', { text: srVal(s.part_no) }), el('td', { class: 'srdesc', text: srVal(s.description) }), el('td', { text: srVal(s.customer) }),
       el('td', { class: 'num', text: srVal(s.qty) }), el('td', { class: 'num', text: srMoney(s.part_price) }), el('td', { text: srVal(s.material) }), el('td', { class: 'num', text: srMoney(s.material_cost) }), el('td', { text: s.due_date ? dshort(s.due_date) : '—' }),
       el('td', {}, el('span', { class: 'badge ' + (r.docs_found >= r.docs_required ? 'sc-ok' : 'sc-warn'), text: (r.docs_found ?? '—') + '/' + (r.docs_required ?? 5) })),
@@ -2683,15 +2701,26 @@
     } }) : '';
     const step = (n, title, ...body) => el('li', {}, el('b', { text: title }), ...body);
     const examples = ['Which RFS SOs have waited more than 48 hours?', 'What is missing on SO 25845?', 'Summarize the open IR shop orders by stage.', 'What is still to arrive on BPO-003, and is anything late?', 'Which SOs are due in the next 14 days and not released?'].concat(state.role === 'admin' ? ['Which SOs failed the SO Review, and what needs correcting?'] : []);
+    // Team / Enterprise plans: an Owner adds the connector address once; everyone connects by signing in with their app account
+    const serverUrl = (/^https?:/.test(CFG.API_URL || '') ? CFG.API_URL : location.origin + (CFG.API_URL || '/api').replace(/\/api$/, '')).replace(/\/$/, '') + '/mcp';
+    const copyBtn = (text) => el('button', { class: 'btn btn-sm', type: 'button', text: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('Copied.'); } catch (e) { toast('Select the address and press Ctrl+C.', true); } } });
     $('ask-body').replaceChildren(
-      el('section', { class: 'card askcard' }, el('h3', { text: 'Your connector link' }), status, linkBox, el('div', { class: 'askrow' }, create, revoke)),
-      el('section', { class: 'card askcard' }, el('h3', { text: 'Set it up once in claude.ai' }), el('ol', { class: 'asksteps' },
-        step(1, 'Create your link above and copy it.'),
-        step(2, 'In claude.ai open Settings → Connectors → Add custom connector.', el('br'), el('span', { class: 'muted small', text: 'On a Team plan, an Owner may need to allow custom connectors first.' })),
-        step(3, 'Name it "CAMCO SO Tracking", paste the link as the URL and click Add. Leave the OAuth fields empty.'),
-        step(4, 'In a new chat, pick Claude Sonnet 5.5 in the model menu and turn on "CAMCO SO Tracking" in the tools (+) menu.'),
-        step(5, 'Ask in plain words. Claude can only read: make changes here in the app.')),
+      el('section', { class: 'card askcard' }, el('h3', { text: 'Company Claude plan (Team or Enterprise)' }),
+        el('p', { class: 'muted small', text: 'On a company plan only an Owner can add connectors. The Owner does step 1 once; then everyone does step 2.' }),
+        el('ol', { class: 'asksteps' },
+          step(1, 'Owner, once: in claude.ai open Organization settings → Connectors → Add custom connector. Name it "CAMCO SO Tracking", paste this address and click Add (leave the advanced/OAuth fields empty):',
+            el('div', { class: 'askrow' }, el('input', { type: 'text', readonly: true, value: serverUrl, 'aria-label': 'Connector address', onclick: (e) => e.target.select() }), copyBtn(serverUrl))),
+          step(2, 'Everyone: in claude.ai open Settings → Connectors, find "CAMCO SO Tracking" and click Connect. Sign in with your SO-app email and password and click Allow.'),
+          step(3, 'In a new chat, pick Claude Sonnet 5.5 in the model menu and make sure "CAMCO SO Tracking" is on in the tools (+) menu.'),
+          step(4, 'Ask in plain words. Claude can only read: make changes here in the app.')),
         el('a', { class: 'btn btn-primary', href: 'https://claude.ai/new', target: '_blank', rel: 'noopener', text: 'Open claude.ai ↗' })),
+      el('details', { class: 'card askcard' }, el('summary', {}, el('b', { text: 'Personal Claude plan (Free, Pro or Max): use a personal link instead' })),
+        status, linkBox, el('div', { class: 'askrow' }, create, revoke),
+        el('ol', { class: 'asksteps' },
+          step(1, 'Create your link above and copy it.'),
+          step(2, 'In claude.ai open Settings → Connectors → Add custom connector.'),
+          step(3, 'Name it "CAMCO SO Tracking", paste the link as the URL and click Add. Leave the OAuth fields empty.'),
+          step(4, 'In a new chat, pick Claude Sonnet 5.5 and turn on "CAMCO SO Tracking" in the tools (+) menu.'))),
       el('section', { class: 'card askcard' }, el('h3', { text: 'Try asking' }), el('ul', { class: 'askex' }, ...examples.map((q) => el('li', { text: q }))),
         el('p', { class: 'muted small', text: 'Claude sees what your account can see in this app' + (state.role === 'admin' ? ', including SO Review results' : '') + '. Questions use your own Claude plan; each lookup is logged in the app.' })));
   }

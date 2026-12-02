@@ -905,10 +905,11 @@ async function mcpEmail(token: string) {
   return rows[0].email as string;
 }
 
-async function handleMcp(request: Request, token: string) {
+/** token: a personal link's secret; or signedInEmail: the person behind a valid OAuth access token. */
+async function handleMcp(request: Request, token: string | null, signedInEmail: string | null = null) {
   const json = (obj: unknown, status = 200) => new Response(obj === null ? null : JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });   // no server-sent event stream
-  const email = await mcpEmail(token);
+  const email = signedInEmail || (token ? await mcpEmail(token) : null);
   if (!email) return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'This connector link is not valid any more. Create a new one on the Ask Claude page of the app.' } }, 401);
   const { users, cfg } = await loadUsersAndConfig();
   const role = SOCore.roleFor(email, cfg.editors, cfg.viewers, cfg.admins, users);
@@ -942,8 +943,63 @@ async function handleMcp(request: Request, token: string) {
   return res === null ? new Response(null, { status: 202 }) : json(res);
 }
 
+// ---------- Claude connector sign-in (OAuth 2.1, backend/OAuth.js). The sign-in page is https://so.amanasystem.com/oauth.html;
+// the authorization-server metadata is a static file at https://so.amanasystem.com/.well-known/oauth-authorization-server.
+const OAUTH_ISSUER = Deno.env.get('OAUTH_ISSUER') || 'https://so.amanasystem.com';
+const OAUTH = {
+  issuer: OAUTH_ISSUER, authorizeUrl: OAUTH_ISSUER + '/oauth.html', tokenUrl: FUNCTION_URL + '/oauth/token', registerUrl: FUNCTION_URL + '/oauth/register',
+  resource: FUNCTION_URL + '/mcp', resourceMetadataUrl: FUNCTION_URL + '/.well-known/oauth-protected-resource', now: () => Date.now()
+};
+const oauthStore = {
+  saveClient: async (c: any) => { const r = await sb.from('oauth_clients').insert(c); if (r.error) throw new Error(r.error.message); },
+  getClient: async (id: string) => { const r = must(await sb.from('oauth_clients').select('*').eq('client_id', id).limit(1) as any) as any[]; return r[0] || null; },
+  saveCode: async (h: string, rec: any) => { const r = await sb.from('oauth_codes').insert({ code_hash: h, ...rec }); if (r.error) throw new Error(r.error.message); },
+  takeCode: async (h: string) => {   // one use only: the update that marks it used is the check
+    const r = must(await sb.from('oauth_codes').update({ used_at: new Date().toISOString() }).eq('code_hash', h).is('used_at', null).select('*') as any) as any[];
+    return r[0] || null;
+  },
+  saveToken: async (h: string, rec: any) => { const r = await sb.from('oauth_tokens').insert({ token_hash: h, ...rec }); if (r.error) throw new Error(r.error.message); },
+  getToken: async (h: string) => { const r = must(await sb.from('oauth_tokens').select('*').eq('token_hash', h).limit(1) as any) as any[]; return r[0] || null; },
+  revokeToken: async (h: string) => { await sb.from('oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('token_hash', h); }
+};
+const OPEN_CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type, authorization, mcp-protocol-version', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const openJson = (obj: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...OPEN_CORS, ...extra } });
+
+async function oauthEndpoint(request: Request, path: string) {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: OPEN_CORS });
+  if (/\/\.well-known\/oauth-protected-resource/.test(path)) return openJson(SOOAuth.protectedResourceMetadata(OAUTH));
+  if (/\/\.well-known\/(oauth-authorization-server|openid-configuration)/.test(path)) return openJson(SOOAuth.authorizationServerMetadata(OAUTH));
+  if (request.method !== 'POST') return openJson({ error: 'invalid_request', error_description: 'Use POST.' }, 405);
+  const text = await request.text();
+  if (text.length > 20_000) return openJson({ error: 'invalid_request' }, 400);
+  let body: any = {};
+  if ((request.headers.get('content-type') || '').includes('application/json')) { try { body = JSON.parse(text || '{}'); } catch (_e) { return openJson({ error: 'invalid_request', error_description: 'Bad JSON.' }, 400); } }
+  else body = Object.fromEntries(new URLSearchParams(text));
+  const r = path.endsWith('/oauth/register') ? await SOOAuth.register(body, oauthStore) : await SOOAuth.token(body, oauthStore, OAUTH);
+  if (r.status === 200 && path.endsWith('/oauth/token')) {
+    const who = body.grant_type === 'authorization_code' ? 'signed in' : 'refreshed';
+    await sb.from('app_audit').insert({ user_email: 'claude-connector', field: 'CLAUDE CONNECTOR SIGN-IN', new_value: who + ' (' + String(body.client_id || '') + ')' });
+  }
+  return openJson(r.body, r.status);
+}
+
+/** Sign-in page actions: what is being authorized (no sign-in needed), and the signed-in person's approval. */
+async function oauthPageAction(req: any, email: string | null) {
+  const p = req.request || {};
+  if (req.action === 'oauthDescribe') return await SOOAuth.describe(p, oauthStore);
+  if (req.action === 'oauthApprove') {
+    if (!email) return fail('UNAUTHENTICATED', 'Please sign in.');
+    if (req.deny === true) { const d = await SOOAuth.describe(p, oauthStore); return d.ok ? { ok: true, redirect: SOOAuth.denyRedirect(p) } : d; }
+    const r = await SOOAuth.approve(p, email, oauthStore, OAUTH);
+    if (r.ok) await sb.from('app_audit').insert({ user_email: email, field: 'CLAUDE CONNECTOR SIGN-IN', new_value: 'approved for ' + String(p.client_id) });
+    return r.ok ? r : fail('INVALID', r.error);
+  }
+  return fail('BAD_REQUEST', 'Unknown action.');
+}
+
 async function handleRequest(req: any) {
   if (req && req.action === 'statusReminders') return await statusReminders(req);
+  if (req && (req.action === 'oauthDescribe' || (req.action === 'oauthApprove' && req.deny === true))) return await oauthPageAction(req, null);   // the sign-in page, before anyone signs in (or on Cancel)
   if (req && req.action === 'login') return await login(req);
   if (req && typeof req.action === 'string' && req.action.startsWith('srAgent')) return await srAgentAction(req);   // the SO Review agent, own key
   const auth = await verifyToken(req && req.idToken);
@@ -955,6 +1011,7 @@ async function handleRequest(req: any) {
   const role = SOCore.roleFor(email, cfg.editors, cfg.viewers, cfg.admins, users);
   if (req.action === 'changePassword' && role) return await changePassword(email, req);
   if (typeof req.action === 'string' && req.action.startsWith('mcpLink')) return role ? await mcpLinkAction(req, email) : fail('FORBIDDEN', 'No access.');
+  if (req.action === 'oauthApprove') return role ? await oauthPageAction(req, email) : fail('FORBIDDEN', 'This account is not authorised for the application. Ask an admin.');
 
   if (typeof req.action === 'string' && req.action.startsWith('sc')) return await subconAction(req, email, role);
   if (typeof req.action === 'string' && req.action.startsWith('lg')) return await logAction(req, email, role);
@@ -987,8 +1044,20 @@ async function handleRequest(req: any) {
 }
 
 Deno.serve(async (request: Request) => {
-  // the Claude connector: <function url>/mcp/<64-hex secret>
-  const mcp = new URL(request.url).pathname.match(/\/mcp\/([0-9a-f]{64})\/?$/);
+  // the Claude connector: OAuth discovery / registration / token, <function url>/mcp (signed in) and /mcp/<64-hex secret> (personal link)
+  const path = new URL(request.url).pathname;
+  if (/\/\.well-known\//.test(path) || /\/oauth\/(register|token)\/?$/.test(path)) {
+    try { return await oauthEndpoint(request, path); } catch (e: any) { console.error('OAuth error', e && e.message); return openJson({ error: 'server_error' }, 500); }
+  }
+  if (/\/mcp\/?$/.test(path)) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: OPEN_CORS });
+    try {
+      const who = await SOOAuth.verifyAccess(request.headers.get('authorization'), oauthStore, OAUTH);
+      if (!who) return openJson({ error: 'invalid_token', error_description: 'Sign in to CAMCO Shop Order Tracking.' }, 401, { 'WWW-Authenticate': SOOAuth.challengeHeader(OAUTH) });
+      return await handleMcp(request, null, who);
+    } catch (e: any) { console.error('MCP error', e && e.message); return openJson({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Server error' } }, 500); }
+  }
+  const mcp = path.match(/\/mcp\/([0-9a-f]{64})\/?$/);
   if (mcp) { try { return await handleMcp(request, mcp[1]); } catch (e: any) { console.error('MCP error', e && e.message); return new Response(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Server error' } }), { status: 500, headers: { 'Content-Type': 'application/json' } }); } }
   const origin = request.headers.get('origin');
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) });

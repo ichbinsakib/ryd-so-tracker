@@ -99,9 +99,34 @@ function scMock(rq) {
 
 // Claude connector stub: same protocol module as production, on the synthetic sheet (any role from the link: /mcp/<64 hex>)
 const mockLinks = new Map();   // token -> role
-function mcpMock(req, res, token) {
+// Claude connector sign-in stub: the production OAuth module with in-memory storage (issuer = this mock server)
+const OAuthMod = require('../backend/OAuth.js');
+const mockBase = 'http://127.0.0.1:' + (Number(process.env.PORT) || 5173);
+const oauthCfg = { issuer: mockBase, authorizeUrl: mockBase + '/oauth.html', tokenUrl: mockBase + '/oauth/token', registerUrl: mockBase + '/oauth/register',
+  resource: mockBase + '/mcp', resourceMetadataUrl: mockBase + '/.well-known/oauth-protected-resource', now: () => Date.now() };
+const oauthMem = { clients: new Map(), codes: new Map(), tokens: new Map() };
+const oauthStore = {
+  saveClient: async (c) => { oauthMem.clients.set(c.client_id, c); }, getClient: async (id) => oauthMem.clients.get(id) || null,
+  saveCode: async (h, r) => { oauthMem.codes.set(h, Object.assign({ used: false }, r)); },
+  takeCode: async (h) => { const r = oauthMem.codes.get(h); if (!r || r.used) return null; r.used = true; return r; },
+  saveToken: async (h, r) => { oauthMem.tokens.set(h, r); }, getToken: async (h) => oauthMem.tokens.get(h) || null,
+  revokeToken: async (h) => { const t = oauthMem.tokens.get(h); if (t) t.revoked_at = new Date().toISOString(); }
+};
+const mockRoleOf = (email) => (/^admin/.test(email) ? 'admin' : /^viewer/.test(email) ? 'viewer' : 'editor');
+function sendJson(res, status, obj, extra) { res.writeHead(status, Object.assign({ 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }, extra || {})); res.end(JSON.stringify(obj)); }
+function oauthMock(req, res, url) {
+  if (url.startsWith('/.well-known/oauth-protected-resource')) return sendJson(res, 200, OAuthMod.protectedResourceMetadata(oauthCfg));
+  if (url.startsWith('/.well-known/oauth-authorization-server') || url.startsWith('/.well-known/openid-configuration')) return sendJson(res, 200, OAuthMod.authorizationServerMetadata(oauthCfg));
+  let body = ''; req.on('data', (c) => { body += c; });
+  req.on('end', async () => {
+    const p = (req.headers['content-type'] || '').includes('json') ? JSON.parse(body || '{}') : Object.fromEntries(new URLSearchParams(body));
+    const r = url.startsWith('/oauth/register') ? await OAuthMod.register(p, oauthStore) : await OAuthMod.token(p, oauthStore, oauthCfg);
+    sendJson(res, r.status, r.body);
+  });
+}
+function mcpMock(req, res, token, signedInRole) {
   if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); return res.end(); }
-  const role = mockLinks.get(token);
+  const role = signedInRole || mockLinks.get(token);
   if (!role) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'This connector link is not valid any more.' } })); }
   let body = ''; req.on('data', (c) => { body += c; });
   req.on('end', async () => {
@@ -121,6 +146,14 @@ function mcpMock(req, res, token) {
 http.createServer((req, res) => {
   const mcp = req.url.match(/^\/mcp\/([0-9a-f]{64})\/?$/);
   if (mcp) return mcpMock(req, res, mcp[1]);
+  if (/^\/\.well-known\//.test(req.url) || /^\/oauth\/(register|token)/.test(req.url)) return oauthMock(req, res, req.url);
+  if (/^\/mcp\/?$/.test(req.url)) {   // signed-in connector: Authorization: Bearer <access token>
+    OAuthMod.verifyAccess(req.headers.authorization, oauthStore, oauthCfg).then((email) => {
+      if (!email) return sendJson(res, 401, { error: 'invalid_token' }, { 'WWW-Authenticate': OAuthMod.challengeHeader(oauthCfg) });
+      mcpMock(req, res, null, mockRoleOf(email));
+    });
+    return;
+  }
   if (req.method === 'POST' && req.url === '/api') {
     let body = '';
     req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
@@ -128,6 +161,17 @@ http.createServer((req, res) => {
       let out;
       try {
         const rq = JSON.parse(body);
+        // connector sign-in page: mock login (any password; email starting admin/viewer picks the role) and the OAuth approval
+        if (rq.action === 'login') { const em = String(rq.email || '').toLowerCase(); sendJson(res, 200, em ? { ok: true, token: 'tok-' + mockRoleOf(em), email: em } : { ok: false, error: 'Enter your email and password.' }); return; }
+        if (rq.action === 'logout') { sendJson(res, 200, { ok: true }); return; }
+        if (rq.action === 'oauthDescribe') { OAuthMod.describe(rq.request || {}, oauthStore).then((d) => sendJson(res, 200, d)); return; }
+        if (rq.action === 'oauthApprove') {
+          const p = rq.request || {};
+          if (rq.deny === true) { OAuthMod.describe(p, oauthStore).then((d) => sendJson(res, 200, d.ok ? { ok: true, redirect: OAuthMod.denyRedirect(p) } : d)); return; }
+          const role = rq.idToken === 'tok-admin' ? 'admin' : rq.idToken === 'tok-viewer' ? 'viewer' : rq.idToken === 'tok-editor' ? 'editor' : null;
+          if (!role) { sendJson(res, 200, { ok: false, code: 'UNAUTHENTICATED', error: 'Please sign in.' }); return; }
+          OAuthMod.approve(p, role + '@example.com', oauthStore, oauthCfg).then((r) => sendJson(res, 200, r.ok ? r : { ok: false, error: r.error })); return;
+        }
         if (String(rq.action || '').startsWith('mcpLink')) {   // Ask Claude page: links point at this mock server
           const role = rq.idToken === 'tok-admin' ? 'admin' : rq.idToken === 'tok-viewer' ? 'viewer' : 'editor';
           if (rq.action === 'mcpLinkCreate') { const t = require('crypto').randomBytes(32).toString('hex'); mockLinks.set(t, role); out = { ok: true, url: 'http://127.0.0.1:' + (Number(process.env.PORT) || 5173) + '/mcp/' + t }; }

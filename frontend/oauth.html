@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connect Claude · CAMCO Shop Order Tracking</title>
+<style>
+  :root { --bg: #f3f5f8; --panel: #fff; --ink: #1b2430; --muted: #667487; --line: #e2e7ee; --accent: #1f5fbf; --err: #b42318; --ok: #067647; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f141a; --panel: #171e27; --ink: #e8edf3; --muted: #93a1b3; --line: #273240; --accent: #6ea0ff; --err: #ff8a80; --ok: #6ee7a8; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; padding: 16px; }
+  .card { width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; box-shadow: 0 6px 24px rgba(16,30,54,.08); }
+  h1 { font-size: 20px; margin: 0 0 4px; } .muted { color: var(--muted); font-size: 13.5px; }
+  .logo { width: 40px; height: 40px; border-radius: 10px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; margin-bottom: 12px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 14px 0 4px; }
+  input { width: 100%; font: inherit; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+  .row { display: flex; gap: 8px; margin-top: 18px; } button { flex: 1; font: inherit; font-weight: 600; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; } button:disabled { opacity: .6; cursor: default; }
+  ul { margin: 12px 0 0 18px; padding: 0; font-size: 13.5px; } .err { color: var(--err); font-size: 13.5px; margin-top: 12px; min-height: 1em; } .ok { color: var(--ok); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="logo" aria-hidden="true">SO</div>
+  <h1>Connect Claude to Shop Order Tracking</h1>
+  <p class="muted" id="who">Loading…</p>
+  <ul id="what" hidden>
+    <li>Claude can <b>read</b> shop orders, subcontract orders and statuses you can see in the app.</li>
+    <li>It cannot change anything.</li>
+    <li>Every lookup is logged. You can disconnect it in claude.ai at any time.</li>
+  </ul>
+  <form id="login" hidden autocomplete="on">
+    <label for="email">App email</label><input id="email" type="email" autocomplete="username" required>
+    <label for="password">App password</label><input id="password" type="password" autocomplete="current-password" required>
+    <div class="row"><button type="button" id="deny">Cancel</button><button type="submit" class="primary" id="go">Sign in and allow</button></div>
+  </form>
+  <div class="err" id="err" role="alert"></div>
+</main>
+<script src="config.js"></script>
+<script src="oauth.js"></script>
+</body>
+</html>

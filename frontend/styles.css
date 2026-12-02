@@ -799,5 +799,7 @@ button.mtile { cursor: pointer; } button.mtile:hover { border-color: var(--accen
 .askcard { margin-bottom: 12px; } .askcard h3 { margin: 0 0 8px; }
 .askrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
 .asklink { margin: 10px 0; } .asklink label { display: block; font-weight: 600; font-size: 12.5px; margin-bottom: 4px; }
-.asklink input { flex: 1; min-width: 260px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.asklink input, .asksteps input { flex: 1; min-width: 260px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 .asksteps { margin: 0 0 12px 18px; padding: 0; display: grid; gap: 6px; } .askex { margin: 0 0 8px 18px; padding: 0; display: grid; gap: 4px; }
+/* lists: text can be selected and copied; a stage table's Copy button sits at the end of its heading */
+.brow, .datatable tbody tr { user-select: text; } .bstage h3 .bcopy { margin-left: auto; }
