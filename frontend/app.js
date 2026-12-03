@@ -2099,10 +2099,13 @@
     const r = await api('scDeleteLine', { id: o.id }); if (!r.ok) { toast(r.error, true); return false; } toast('Deleted the order for ' + o.part_no + '.'); return true;
   }
   // ---------- one subcontractor order: the same page layout as an SO (stage bar = tabs, slim next-action line, follow-up log)
-  const SCD = { o: null, tab: 0, f: null, mf: null, ef: null, log: [] };
+  const SCD = { o: null, tab: 0, f: null, mf: null, ef: null, log: [], fromBpo: null };
+  // Back from a part goes where the part was opened from: its BPO page, or the Subcontractor board
+  function scBack() { const b = SCD.fromBpo && cardByKey(SCD.fromBpo); if (b) { BP.key = b.key; BP.log = null; banner('bpo-banner', '', ''); show('view-bpo'); renderBpo(); loadBpoLog(); } else openSubcon('subcon'); }
   async function scEditLine(o, focusLog) {
     if (!(await leaveGuard())) return;
     o = o || {};
+    if ($('view-scdetail').hidden) SCD.fromBpo = !$('view-bpo').hidden && BP.key ? BP.key : null;   // reopening after a save keeps the origin
     const D = SC.data, ro = !scCanWrite(), isNew = !o.id, orig = o.origDates || {};
     const ynp = [['PENDING', 'Pending'], ['YES', 'Yes'], ['NO', 'No']];
     const f = {
@@ -2511,10 +2514,10 @@
   $('sc-vendor').addEventListener('change', (e) => { BF.vendor = e.target.value; renderScBoard(); });
   $('sc-since').addEventListener('change', (e) => { BF.since = e.target.value; renderScBoard(); });
   $('sc-csv').onclick = scTrackerCsv;
-  $('scd-back').onclick = () => openSubcon('subcon');
+  $('scd-back').onclick = async () => { if (await leaveGuard()) { state.dirty = false; scBack(); } };
   $('scd-save').onclick = scSave;
   $('scd-discard').onclick = () => { state.dirty = false; scEditLine(SCD.o.id ? SC.data.lines.find((l) => l.id === SCD.o.id) || SCD.o : null); };
-  $('scd-delete').onclick = async () => { if (await scDeleteLine(SCD.o)) { state.dirty = false; openSubcon('subcon'); } };
+  $('scd-delete').onclick = async () => { if (await scDeleteLine(SCD.o)) { state.dirty = false; scBack(); } };
   $('nav-dash').onclick = openDash;
   $('nav-toggle').onclick = () => setNavCollapsed(!document.body.classList.contains('nav-collapsed'));
   $('nav-burger').onclick = () => document.body.classList.toggle('nav-open');
