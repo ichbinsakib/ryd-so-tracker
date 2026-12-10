@@ -54,11 +54,12 @@ var SOCalc = (function () {
     return isNaN(n) ? null : n;
   }
 
-  function counta(d, from, to) {
+  function counta(d, from, to, na) {
     var typed = 0, calc = 0;
     Core.FIELDS.forEach(function (f) {
       if (f.index < from || f.index > to) return;
-      if (f.calc) calc++; else if (!blank(d[f.key])) typed++;   // formula cells count as non-empty, as COUNTA does
+      // formula cells count as non-empty, as COUNTA does; fields that do not apply (na) count as done
+      if (f.calc) calc++; else if (!blank(d[f.key]) || (na && na.indexOf(f.key) >= 0)) typed++;
     });
     return { n: typed + calc, cols: to - from + 1 };
   }
@@ -70,10 +71,12 @@ var SOCalc = (function () {
     var steel = part && ctx.steelByPart ? ctx.steelByPart(part) : null;
     var stockPart = part && ctx.stockByPart ? ctx.stockByPart(part) : null;
     var out = {};
+    // customer-supplied material: nothing to quote or buy (steel type from STEEL USAGE, material code or supplier says so)
+    var custSupplied = Core.isCustomerSupplied({ steel_type: steel ? steel.steelType : '', material_code: d.material_code, supplier: d.supplier });
 
     function bar(from, to) {
       if (blank(d.part_no)) return text('');
-      var c = counta(d, from, to);
+      var c = counta(d, from, to, custSupplied ? Core.CUSTOMER_SUPPLIED_NA : null);
       return text(c.n === 0 ? '0%' : fmtPct(c.n / c.cols));
     }
     out.so_release_status_bar = function () { return bar(K.part_no.index, K.update_date.index); };       // G..BI
@@ -100,6 +103,7 @@ var SOCalc = (function () {
       return reqFt;
     };
     out.req_lbs = function () {
+      if (custSupplied) return text('-');   // nothing to buy, so no weight to order
       var bt = String(d.bar_type === undefined || d.bar_type === null ? '' : d.bar_type), ft = out.req_ft();
       function dia() {
         var m = String(d.material_code === undefined || d.material_code === null ? '' : d.material_code), i = m.indexOf(' ');

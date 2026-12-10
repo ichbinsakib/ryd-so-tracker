@@ -354,7 +354,7 @@ var SOService = (function () {
     var stock = readStockInfo(adapter);
     // only the columns the dashboard shows (status, bars, customer, part, qty, due date, SO#, quote flags)
     var DASH_KEYS = ['status', 'so_release_status_bar', 'mat_status_bar', 'customer', 'part_no', 'so_qty', 'due_date', 'so_no', 'req_mat_quote', 'quote_received',
-      'steel_type', 'bar_type', 'router_bar_size', 'qty_per_bar', 'req_bar', 'req_ft', 'req_lbs', 'avail_ft', 'champion', 'so_type', 'kanban_or_po', 'po_due_date',
+      'steel_type', 'material_code', 'bar_type', 'router_bar_size', 'qty_per_bar', 'req_bar', 'req_ft', 'req_lbs', 'avail_ft', 'champion', 'so_type', 'kanban_or_po', 'po_due_date',
       'quote_receive_date', 'quote_approve_date', 'po_approve_date', 'po_receive_date', 'po_no_1', 'date_of_send', 'charllete_jay_release_date', 'mat_receive_date_stockroom',
       'invoice_received_finance', 'invoice_no', 'so_close_date',
       'so_req_date', 'mat_quote_request_date', 'print_traveller', 'print_router', 'print_part_prints', 'print_req_po', 'verify_by_sakib', 'avail_ft',
@@ -377,7 +377,7 @@ var SOService = (function () {
       cc[status] = (cc[status] || 0) + 1;
       if (!req.includeClosed && status === '4.CLOSE') return;
       var dd = {}; DASH_KEYS.forEach(function (k) { dd[k] = dashText(v[K[k].index]); });
-      var lc = life.describe(dd, today);
+      var lc = life.describe(dd, today), custSupplied = Core.isCustomerSupplied(dd);
       rows.push({
         id: idIndex >= 0 ? v[idIndex] || null : null, so_no: v[K.so_no.index], part_no: v[K.part_no.index], customer: v[K.customer.index],
         status: status, soBar: Core.pctNum(v[K.so_release_status_bar.index]), matBar: Core.pctNum(v[K.mat_status_bar.index]),
@@ -387,7 +387,8 @@ var SOService = (function () {
         champion: dashText(v[K.champion.index]), soType: dashText(v[K.so_type.index]), kanbanOrPo: dashText(v[K.kanban_or_po.index]), poDue: dashText(v[K.po_due_date.index]),
         matReceived: !blank(v[K.mat_receive_date_stockroom.index]) && v[K.mat_receive_date_stockroom.index] !== '-',
         statusSince: r.since || null,   // when the SO entered its current status (database version only)
-        missing: BAR_FIELDS.filter(function (f) { return blank(v[f.index]); }).map(function (f) { return f.key; })
+        customerSupplied: custSupplied,
+        missing: BAR_FIELDS.filter(function (f) { return blank(v[f.index]) && !(custSupplied && Core.CUSTOMER_SUPPLIED_NA.indexOf(f.key) >= 0); }).map(function (f) { return f.key; })
       });
     });
     // lowest progress first (unknown bars last)

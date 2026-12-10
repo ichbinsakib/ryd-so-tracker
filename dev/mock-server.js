@@ -43,8 +43,8 @@ const scLines = [
 // Price Increase Tracking stub: the real rows from the work mailbox (dev/price-updates-seed.json); admin only like the real API.
 const puRows = require('./price-updates-seed.json').map((r, i) => Object.assign({ id: '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0') }, r));
 function puMock(rq) {
-  if (rq.idToken !== 'tok-admin') return { ok: false, code: 'FORBIDDEN', error: 'Only an admin can use Price Increase Tracking.' };
-  if (rq.action === 'puList') return { ok: true, rows: puRows };
+  if (rq.action === 'puList') return ['tok-admin', 'tok-editor', 'tok-viewer'].includes(rq.idToken) ? { ok: true, rows: puRows } : { ok: false, code: 'FORBIDDEN', error: 'You are not allowed to use this app.' };
+  if (rq.idToken !== 'tok-admin') return { ok: false, code: 'FORBIDDEN', error: String(rq.action).startsWith('pu') ? 'Only an admin can change Price Increase Tracking.' : 'Only an admin can use SO Review.' };
   // SO Review: reviews built from the made-up test documents (agent/test/fixtures.js), no PDFs or network needed
   if (rq.action === 'srList') return srMock();
   if (rq.action === 'srHistory') { const it = srMock().items.find((x) => x.so_no === rq.so_no); return { ok: true, history: it && it.review ? [Object.assign({ reviewed_at: it.reviewed_at }, it.review)] : [] }; }
@@ -53,6 +53,14 @@ function puMock(rq) {
   if (rq.action === 'puDelete') { const i = puRows.findIndex((x) => x.id === rq.id); if (i >= 0) puRows.splice(i, 1); return { ok: true }; }
   if (rq.action === 'puSet') { const r = puRows.find((x) => x.id === rq.id); if (!r) return { ok: false, code: 'BAD_REQUEST', error: 'Missing record.' }; ['part_no', 'sent_by', 'sent_date', 'effective_date', 'reply', 'reply_date', 'source_subject', 'notes', 'implemented'].forEach((k) => { if (rq[k] !== undefined) r[k] = rq[k] === '' ? null : rq[k]; }); ['prev_price', 'new_price'].forEach((k) => { if (rq[k] !== undefined) r[k] = rq[k] === '' ? null : Number(rq[k]); }); return { ok: true }; }
   return { ok: false, code: 'BAD_REQUEST', error: 'Unknown action.' };
+}
+// Rich's Tracker: snapshots kept in memory, checked by the same backend/Rich.js as production
+const Rich = require('../backend/Rich.js');
+let richSnap = null;
+function rtMock(rq) {
+  if (rq.action === 'rtUpload') { const c = Rich.clean(rq.snapshot); if (!c.ok) return { ok: false, code: 'INVALID', error: c.error }; richSnap = { snap: c.snap, counts: c.counts, dataAt: c.snap.dataAt, uploadedBy: 'admin@example.com', uploadedAt: new Date().toISOString() }; return { ok: true, counts: c.counts }; }
+  if (!richSnap) return { ok: true, empty: true, canCopy: true };
+  return Object.assign({ ok: true, canCopy: true }, richSnap);
 }
 // SO Tracker stub: a tiny self-contained page (scripts allowed in the sandbox; same-origin access is not).
 function stMock(rq) {
@@ -179,7 +187,7 @@ http.createServer((req, res) => {
           else out = { ok: true, active: mockLinks.size > 0, created_at: null, last_used_at: null };
           res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(out));
         }
-        out = rq.action === 'stGet' || rq.action === 'stUpload' ? stMock(rq) : (String(rq.action || '').startsWith('pu') || String(rq.action || '').startsWith('sr')) ? puMock(rq) : String(rq.action || '').startsWith('sc') ? scMock(rq) : Service.handle(sheet, rq);
+        out = rq.action === 'rtGet' || rq.action === 'rtUpload' ? rtMock(rq) : rq.action === 'stGet' || rq.action === 'stUpload' ? stMock(rq) : (String(rq.action || '').startsWith('pu') || String(rq.action || '').startsWith('sr')) ? puMock(rq) : String(rq.action || '').startsWith('sc') ? scMock(rq) : Service.handle(sheet, rq);
       } catch (e) { out = { ok: false, code: 'BAD_REQUEST', error: 'Bad JSON' }; }
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(out));
     });

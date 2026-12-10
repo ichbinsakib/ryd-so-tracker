@@ -41,7 +41,7 @@
   }
   const tabForStage = (n) => { const i = tabList().findIndex((t) => t[1].includes(n)); return i < 0 ? 0 : i; };
   const PEOPLE_KEYS = ['champion', 'req_by', 'owner', 'quote_approved_by'];
-  const VIEWS = ['view-loading', 'view-users', 'view-login', 'view-home', 'view-admin', 'view-new', 'view-detail', 'view-subcon', 'view-dash', 'view-scdetail', 'view-bpo', 'view-sotracker', 'view-soreview', 'view-ask'];
+  const VIEWS = ['view-loading', 'view-users', 'view-login', 'view-home', 'view-admin', 'view-new', 'view-detail', 'view-subcon', 'view-dash', 'view-scdetail', 'view-bpo', 'view-sotracker', 'view-soreview', 'view-ask', 'view-rich'];
 
   // ---------- helpers
   function el(tag, attrs, ...kids) {
@@ -76,7 +76,7 @@
   // Refresh only does something on these views, so it is hidden everywhere else
   const REFRESH_VIEWS = ['view-admin', 'view-dash', 'view-detail'];
   function show(id) { VIEWS.forEach((v) => { $(v).hidden = v !== id; }); $('btn-refresh').hidden = !state.token || !REFRESH_VIEWS.includes(id); navSync(id); window.scrollTo(0, 0); }
-  const CRUMBS = { 'view-dash': 'Dashboard', 'view-admin': 'Inhouse', 'view-detail': 'Inhouse › Shop order', 'view-new': 'Inhouse › Open an SO', 'view-users': 'Administration › Users', 'view-home': 'Home', 'view-scdetail': 'Subcontractor › Order', 'view-bpo': 'Subcontractor › BPO', 'view-sotracker': 'Planning › SO Tracker' };
+  const CRUMBS = { 'view-dash': 'Dashboard', 'view-admin': 'Inhouse', 'view-detail': 'Inhouse › Shop order', 'view-new': 'Inhouse › Open an SO', 'view-users': 'Administration › Users', 'view-home': 'Home', 'view-scdetail': 'Subcontractor › Order', 'view-bpo': 'Subcontractor › BPO', 'view-sotracker': 'Planning › SO Tracker', 'view-rich': 'Rich’s Tracker' };
   // sidebar badges: how many things need you in each area
   function navBadge(id, n, tone) { const b = $(id); if (!b) return; b.hidden = !n; b.textContent = n > 99 ? '99+' : String(n || ''); b.className = 'navbadge ' + (tone || 'warn'); }
   function setNavCollapsed(on) { document.body.classList.toggle('nav-collapsed', on); try { localStorage.setItem('navCollapsed', on ? '1' : '0'); } catch (e) { /* private mode */ } const t = $('nav-toggle'); t.title = on ? 'Expand the menu' : 'Collapse the menu'; }
@@ -84,8 +84,8 @@
     const hide = id === 'view-login' || id === 'view-loading';
     $('sidenav').hidden = hide; document.body.classList.toggle('has-nav', !hide); $('nav-burger').hidden = hide; document.body.classList.remove('nav-open');
     $('crumb').textContent = hide ? '' : id === 'view-subcon' ? (SC.section === 'leads' ? 'Planning › Lead Time Calculation' : SC.section === 'price' ? 'Planning › Price Increase Tracking' : 'Subcontractor') : (CRUMBS[id] || '');
-    const on = id === 'view-scdetail' || id === 'view-bpo' ? 'nav-subcon' : id === 'view-subcon' ? (SC.section === 'leads' ? 'nav-lead' : SC.section === 'price' ? 'nav-price' : 'nav-subcon') : id === 'view-dash' ? 'nav-dash' : id === 'view-sotracker' ? 'nav-sotracker' : id === 'view-soreview' ? 'nav-soreview' : id === 'view-ask' ? 'nav-ask' : 'nav-inhouse';
-    ['nav-dash', 'nav-inhouse', 'nav-subcon', 'nav-lead', 'nav-sotracker', 'nav-price', 'nav-soreview', 'nav-ask'].forEach((n) => { $(n).classList.toggle('on', n === on); if (n === on) $(n).setAttribute('aria-current', 'page'); else $(n).removeAttribute('aria-current'); });
+    const on = id === 'view-scdetail' || id === 'view-bpo' ? 'nav-subcon' : id === 'view-subcon' ? (SC.section === 'leads' ? 'nav-lead' : SC.section === 'price' ? 'nav-price' : 'nav-subcon') : id === 'view-dash' ? 'nav-dash' : id === 'view-sotracker' ? 'nav-sotracker' : id === 'view-soreview' ? 'nav-soreview' : id === 'view-ask' ? 'nav-ask' : id === 'view-rich' ? 'nav-rich' : 'nav-inhouse';
+    ['nav-dash', 'nav-inhouse', 'nav-subcon', 'nav-rich', 'nav-lead', 'nav-sotracker', 'nav-price', 'nav-soreview', 'nav-ask'].forEach((n) => { $(n).classList.toggle('on', n === on); if (n === on) $(n).setAttribute('aria-current', 'page'); else $(n).removeAttribute('aria-current'); });
   }
   function toast(msg, isErr) {
     const t = $('toast'); t.textContent = msg; t.className = 'toast' + (isErr ? ' err' : ''); t.hidden = false;
@@ -147,6 +147,7 @@
   function lookupBadge(rec, key) {
     const c = rec.lookupChecks && rec.lookupChecks[key]; if (!c) return '';
     if (c.state === 'ok') return el('span', { class: 'chk', title: 'Found in STEEL USAGE', text: '✓' });
+    if (c.state === 'na') return '';
     return el('button', { class: 'issue', type: 'button', title: c.reason, text: '!', onclick: () => {
       $('dp-title').textContent = 'Missing data · part ' + norm(rec.values.part_no);
       $('dp-body').replaceChildren(el('p', { text: c.reason + '.' }), el('p', { class: 'muted', text: 'An admin can fix this by uploading STEEL USAGE data that includes this part number.' }));
@@ -223,6 +224,7 @@
     // admins get the inhouse list in the same round trip
     if (r.dashboard) { setDashMode(); state.dashAll = r.dashboard; state.dashAt = Date.now(); applyDashboard(withoutClosed(r.dashboard)); }
     openDash();
+    if (RT.pending) richImport();   // a copy from Rich's tracker arrived before sign-in
   }
   const isAdmin = () => state.role === 'admin';
   const canSeeAll = () => state.role === 'admin' || state.role === 'editor';
@@ -234,7 +236,7 @@
     const admin = isAdmin();
     $('dash-title').textContent = 'Inhouse';
     $('dash-sub').textContent = 'Progress of every sales order that is not closed.';
-    $('fresh-cards').hidden = state.role === 'viewer'; $('admin-users').hidden = !admin; $('nav-price').hidden = !admin; $('nav-soreview').hidden = !admin; $('admin-new').hidden = state.role === 'viewer';
+    $('fresh-cards').hidden = state.role === 'viewer'; $('admin-users').hidden = !admin; $('nav-price').hidden = false; $('nav-soreview').hidden = !admin; $('admin-new').hidden = state.role === 'viewer';
   }
   function goHome() {
     state.dirty = false; state.current = null; updateSaveBar();
@@ -891,12 +893,13 @@
       if (!stages.length) st = 'extra';
       else if (parts.some((p) => p.state === 'issue')) st = 'issue';
       else if (parts.some((p) => p.state === 'current')) st = 'current';
+      else if (parts.every((p) => p.state === 'skip')) st = 'skip';
       else if (parts.every((p) => p.state === 'done' || p.state === 'skip')) st = 'done';
       const dated = parts.map((p) => p.date).filter(Boolean).pop();
-      const sub = !stages.length ? (lc.reasons.some((x) => x.text === 'Escalated') ? 'escalated' : 'owner') : st === 'current' || st === 'issue' ? 'now' : dated ? shortDate(parseDate(dated)) : st === 'done' ? 'done' : '';
+      const sub = !stages.length ? (lc.reasons.some((x) => x.text === 'Escalated') ? 'escalated' : 'owner') : st === 'current' || st === 'issue' ? 'now' : st === 'skip' ? 'not needed' : dated ? shortDate(parseDate(dated)) : st === 'done' ? 'done' : '';
       return el('li', { class: 'step st-' + st + (i === state.tab ? ' sel' : ''), role: 'tab', tabindex: 0, 'aria-selected': String(i === state.tab), title: stages.length ? 'Stage' + (stages.length > 1 ? 's ' + stages[0] + '–' + stages[stages.length - 1] : ' ' + stages[0]) + ': ' + stages.map((n) => lc.steps[n - 1].label).join(', ') : 'Follow-ups, owner and issues',
         onclick: () => selectTab(i), onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectTab(i); } } },
-        el('span', { class: 'sc', text: st === 'done' ? '✓' : st === 'issue' ? '!' : !stages.length ? '⚑' : String(i + 1) }),
+        el('span', { class: 'sc', text: st === 'done' ? '✓' : st === 'skip' ? '–' : st === 'issue' ? '!' : !stages.length ? '⚑' : String(i + 1) }),
         el('b', {}, title, el('span', { class: 'tc', id: 'tc-' + i, hidden: true })), el('small', { text: sub }));
     }));
   }
@@ -1130,15 +1133,19 @@
     $('detail-title').textContent = isCheck(rec) && !norm(rec.values.so_no) ? 'Part check' : 'SO# ' + (norm(rec.values.so_no) || '(none)');
     $('detail-sub').replaceChildren('Part ' + (norm(rec.values.part_no) || '(none)'), priceBadge(rec), ' · ' + (norm(rec.values.customer) || 'no customer') + (norm(rec.values.so_qty) ? ' · ' + norm(rec.values.so_qty) + ' pcs' : ''));
     const closed = /CLOSE/.test(dv(rec, 'status'));
-    $('detail-meta').replaceChildren(statusPill(dv(rec, 'status')), dueNode(dateOf(rec, 'due_date'), closed), barNode(norm(rec.display.so_release_status_bar)), barNode(norm(rec.display.mat_status_bar)), el('span', { class: 'badge sc-muted', title: 'Initial workflow: opening, material, release and arrival', text: 'Initial: ' + lcOf(rec).initial }), el('span', { class: 'badge ' + (lcOf(rec).final === 'Overdue' ? 'sc-bad' : lcOf(rec).final === 'Closed — Verified' ? 'sc-ok' : 'sc-muted'), title: 'Final lifecycle: until closure is verified', text: 'Final: ' + lcOf(rec).final }));
-    $('detail-meta').children[2].title = 'SO release'; $('detail-meta').children[3].title = 'Material';
+    $('detail-meta').replaceChildren(statusPill(dv(rec, 'status')), dueNode(dateOf(rec, 'due_date'), closed), barNode(norm(rec.display.so_release_status_bar)), calcInfoBtn('so_release_status_bar', rec), barNode(norm(rec.display.mat_status_bar)), calcInfoBtn('mat_status_bar', rec), el('span', { class: 'badge sc-muted', title: 'Initial workflow: opening, material, release and arrival', text: 'Initial: ' + lcOf(rec).initial }), el('span', { class: 'badge ' + (lcOf(rec).final === 'Overdue' ? 'sc-bad' : lcOf(rec).final === 'Closed — Verified' ? 'sc-ok' : 'sc-muted'), title: 'Final lifecycle: until closure is verified', text: 'Final: ' + lcOf(rec).final }));
+    $('detail-meta').children[2].title = 'SO release'; $('detail-meta').children[4].title = 'Material';
     $('btn-delete').hidden = !canEdit() || closed;
     $('btn-dup').hidden = !canEdit();
     renderStepper(rec); renderNextCard(rec); renderCallouts(rec); renderFacts(rec); afterFacts(rec);
     const form = $('detail-form'); form.replaceChildren();
     form.append(el('fieldset', { class: 'alwaysbar' }, el('legend', { text: 'Status & notes (every stage)' }), el('div', { class: 'grid' }, ALWAYS_KEYS.filter((k) => state.byKey[k]).map((k) => fieldNode(state.byKey[k], rec)))));
-    tabList().forEach(([title, , keys, boxes], i) => {
-      form.append(el('div', { class: 'tabpanel', id: 'panel-' + i, role: 'tabpanel', hidden: i !== state.tab },
+    const lcNow = lcOf(rec);
+    tabList().forEach(([title, stages, keys, boxes], i) => {
+      const csNote = lcNow.customerSupplied && stages.some((n) => [3, 4, 7, 8, 11].includes(n))
+        ? el('div', { class: 'csnote', role: 'note' }, el('b', { text: 'Customer-supplied material. ' }), stages.includes(11) ? 'Nothing is bought, so there is no PO delivery to track. Record when the customer\'s material arrives if you want.' : 'Nothing to quote or buy: these fields are optional and are not counted as missing.')
+        : '';
+      form.append(el('div', { class: 'tabpanel', id: 'panel-' + i, role: 'tabpanel', hidden: i !== state.tab }, csNote,
         ...(boxes || []).map(([legend, ks]) => el('fieldset', { class: 'prebox' }, el('legend', { text: legend }), el('div', { class: 'grid' }, ks.map((k) => fieldNode(state.byKey[k], rec))))),
         el('fieldset', {}, el('legend', { text: title }), el('div', { class: 'grid' }, keys.map((k) => fieldNode(state.byKey[k], rec))))));
     });
@@ -1148,6 +1155,57 @@
   function selectTab(i) {
     state.tab = i; tabList().forEach((_, j) => { $('panel-' + j).hidden = j !== i; });
     [...$('stepper').children].forEach((t, j) => { t.classList.toggle('sel', j === i); t.setAttribute('aria-selected', String(j === i)); });
+  }
+  // ---------- how each calculated field is worked out (the ⓘ button next to "calculated")
+  // [formula in words, input field keys]; the dialog also shows this SO's input values and the result.
+  const CS_NA = ['verify_qty_per_bar', 'qty_requested', 'req_mat_quote', 'mat_quote_request_date', 'need_followup', 'followups_required', 'followup_email_dates',
+    'quote_received', 'quote_receive_date', 'traveller_mat_price_piece', 'total_price_quote', 'update_mat_cost_traveller', 'update_mat_cost_date',
+    'quote_approve_date', 'po_receive_date', 'po_no_1', 'po_mention_bar_size', 'price_on_po', 'po_approve_date'];   // same list as backend/Core.js
+  const CALC_INFO = {
+    so_release_status_bar: ['Filled fields ÷ all fields from PART # (G) to UPDATE DATE (BI), as a %. Calculated fields always count as filled (like Excel COUNTA). For customer-supplied material the quote and PO fields count as done.', [], ['part_no', 'update_date']],
+    mat_status_bar: ['Filled fields ÷ all fields from PO DUE DATE (BK) to DIFF BTW UPDATED PO AND INVOICE (BU), as a %. Calculated fields always count as filled.', [], ['po_due_date', 'diff_updated_po_invoice']],
+    part_price: ['Unit price of this part number in the stockroom sheet (matched by PART #). "-" when the part is not listed.', ['part_no']],
+    steel_type: ['Looked up in STEEL USAGE by PART # (column B: steel type).', ['part_no']],
+    router_bar_size: ['Looked up in STEEL USAGE by PART # (column D: router bar size).', ['part_no']],
+    qty_per_bar: ['Looked up in STEEL USAGE by PART # (column C: parts per bar).', ['part_no']],
+    req_bar: ['REQ. BAR = SO QTY ÷ QTY / BAR. "-" when QTY / BAR is missing or 0.', ['so_qty', 'qty_per_bar']],
+    req_ft: ['REQ. FT = bar length in feet (the number before \' in ROUTER BAR SIZE) × REQ. BAR. 0 when the router size has no length.', ['router_bar_size', 'req_bar']],
+    req_lbs: ['Weight to order. D = the first number in MATERIAL CODE (diameter or side, inches); length = REQ. FT × 12 inches.\n• RD (steel): π × (D ÷ 2)² × length × 0.283, rounded\n• RD-AL (aluminium): π × (D ÷ 2)² × length × 0.098, rounded\n• SQ: D² × length × 0.283, rounded\n• REC., FLAT, TUBING: shows the formula to work out by hand\n• other bar types: 0\n• customer-supplied material: "-" (nothing to buy)\n#VALUE! means MATERIAL CODE does not start with a number.', ['bar_type', 'material_code', 'req_ft']],
+    avail_ft: ['Quantity on hand in the stockroom sheet for the MATERIAL CODE. "-" when the material is not listed.', ['material_code']],
+    email_template: ['Not a number: the Send Email button opens an email asking the supplier for a material quote.', []],
+    quote_price_piece: ['QUOTE PRICE / PIECE = TOTAL PRICE IN QUOTE ÷ SO QTY.', ['total_price_quote', 'so_qty']],
+    diff: ['DIFF. = TRAVELLER MAT. PRICE / PIECE − QUOTE PRICE / PIECE. Positive means the traveller cost is higher than the quote.', ['traveller_mat_price_piece', 'quote_price_piece']],
+    gap: ['GAP = APPR. DATE − SO REQ. DATE, in days. Blank until both dates are entered.', ['appr_date', 'so_req_date']],
+    router_vs_po: ['ROUTER VS PO = PO MENTION BAR SIZE − bar length in feet from ROUTER BAR SIZE.', ['po_mention_bar_size', 'router_bar_size']],
+    quote_vs_po_price: ['QUOTE VS PO PRICE = PRICE ON PO − TOTAL PRICE IN QUOTE.', ['price_on_po', 'total_price_quote']],
+    diff_po_invoice: ['PRICE ON INVOICE − PRICE ON PO.', ['price_on_invoice', 'price_on_po']],
+    diff_updated_po_invoice: ['UPDATED PO PRICE − PRICE ON INVOICE.', ['updated_po_price', 'price_on_invoice']]
+  };
+  function calcInfoBtn(key, rec) {
+    if (!CALC_INFO[key]) return '';
+    return el('button', { class: 'calcinfo', type: 'button', title: 'How this is calculated', 'aria-label': 'How ' + ((state.byKey[key] || {}).label || key) + ' is calculated', text: 'ⓘ',
+      onclick: (e) => { e.preventDefault(); e.stopPropagation(); showCalcInfo(key, rec); } });
+  }
+  function showCalcInfo(key, rec) {
+    const f = state.byKey[key] || { label: key, col: '' }, [formula, inputs, range] = CALC_INFO[key];
+    const shown = (k) => { const v = norm(rec.display[k] !== undefined && rec.display[k] !== null && rec.display[k] !== '' ? rec.display[k] : rec.values[k]).trim(); return v === '' ? '(blank)' : v; };
+    const kids = [el('p', { class: 'calcformula', text: formula })];
+    if (inputs.length) {
+      kids.push(el('h4', { text: 'This SO' }));
+      kids.push(el('div', {}, ...inputs.map((k) => el('div', { class: 'prow' }, el('span', { text: ((state.byKey[k] || {}).label || k) + ((state.byKey[k] || {}).col ? ' (' + state.byKey[k].col + ')' : '') }), el('strong', { text: shown(k) })))));
+    }
+    if (range) {   // the two % bars: count what is filled in the range
+      const order = state.fields.map((x) => x.key), i = order.indexOf(range[0]), j = order.indexOf(range[1]);
+      const cs = lcOf(rec).customerSupplied, flds = state.fields.slice(i, j + 1);
+      const filled = flds.filter((x) => !x.editable || norm(rec.values[x.key]).trim() !== '' || (cs && CS_NA.includes(x.key)));
+      const blanks = flds.filter((x) => !filled.includes(x)).map((x) => x.label);
+      kids.push(el('h4', { text: 'This SO' }), el('div', { class: 'prow' }, el('span', { text: 'Filled' }), el('strong', { text: filled.length + ' of ' + flds.length + ' fields' })));
+      if (blanks.length) kids.push(el('p', { class: 'muted small', text: 'Still blank: ' + blanks.join(', ') }));
+    }
+    kids.push(el('div', { class: 'prow calcresult' }, el('span', { text: 'Result' }), el('strong', { text: shown(key) })));
+    $('dp-title').textContent = f.label + (f.col ? ' (' + f.col + ')' : '') + ': how it is calculated';
+    $('dp-body').replaceChildren(...kids);
+    openModal($('dlg-price'));
   }
   function fieldNode(f, rec) {
     const locked = rec.formulaLocked.includes(f.key);
@@ -1175,7 +1233,7 @@
     if (!editable) input.disabled = true;
     const wrap = el('div', { class: 'field' + (f.required ? ' mandatory' : '') + (editable ? '' : ' ro') + (f.type === 'longtext' ? ' wide' : '') },
       el('label', { for: id }, f.label, f.required ? el('span', { class: 'req', title: 'Required', text: ' *' }) : '', el('span', { class: 'col', text: '(' + f.col + ')' }),
-        !f.editable ? el('span', { class: 'tag', text: 'calculated' }) : locked ? el('span', { class: 'tag', text: 'formula' }) : ''),
+        !f.editable ? el('span', { class: 'tag', text: 'calculated' }, ' ', calcInfoBtn(f.key, rec)) : locked ? el('span', { class: 'tag', text: 'formula' }) : ''),
       input);
     if (input.dataset.legacy) wrap.append(el('div', { class: 'hint', text: 'Existing value "' + input.dataset.legacy + '" is kept unless you pick a date.' }));
     if (f.note) wrap.append(el('div', { class: 'hint', text: f.note }));
@@ -1185,7 +1243,7 @@
     }
     if (LOOKUP_KEYS.includes(f.key) && rec.lookupChecks && rec.lookupChecks[f.key]) {
       const c = rec.lookupChecks[f.key];
-      wrap.append(el('div', { class: 'pricehint ' + (c.state === 'ok' ? 'ok' : 'bad'), text: c.state === 'ok' ? '✓ Found in STEEL USAGE' : '! ' + c.reason }));
+      wrap.append(el('div', { class: 'pricehint ' + (c.state === 'ok' ? 'ok' : c.state === 'na' ? 'na' : 'bad'), text: c.state === 'ok' ? '✓ Found in STEEL USAGE' : c.state === 'na' ? c.reason : '! ' + c.reason }));
     }
     if (BAR_KEYS.includes(f.key)) { input.hidden = true; wrap.append(barNode(norm(rec.display[f.key]))); }
     if (f.key === 'email_template') { input.hidden = true; wrap.append(el('button', { class: 'btn btn-sm', type: 'button', text: '✉ Send Email', title: 'Opens an email asking for a material quote', onclick: () => { window.location.href = quoteMailto(); } })); }
@@ -1654,7 +1712,7 @@
   const qtyFmt = (n) => Number(n || 0).toLocaleString();
   async function openSubcon(section) {
     if (!(await leaveGuard())) return;
-    state.dirty = false; SC.section = section === 'leads' ? 'leads' : section === 'price' && isAdmin() ? 'price' : 'subcon';
+    state.dirty = false; SC.section = section === 'leads' ? 'leads' : section === 'price' ? 'price' : 'subcon';
     show('view-subcon'); $('btn-refresh').hidden = true; banner('sc-banner', '', '');
     if (SC.section === 'price') { renderSubcon(); return; }
     await loadSubcon();
@@ -1676,7 +1734,7 @@
     $('sc-title').textContent = price ? 'Price Increase Tracking' : leads ? 'Lead Time Calculation' : 'Subcontractor';
     $('sc-sub').textContent = price ? 'Which price increases were sent to Skye, when they take effect, and which need a follow-up.' : leads ? 'Lead time of a part from its routing steps, the same as the LT worksheet.' : 'Every part sent to the subcontractor team, from quotation to confirmed arrival at CAMCO.';
     $('sc-actions').hidden = leads || !scCanWrite(); $('sc-orders').hidden = leads; $('sc-body').hidden = !leads;
-    if (leads) { $('sc-body').replaceChildren(price ? (isAdmin() ? priceSection() : el('p', { class: 'muted', text: 'Admins only.' })) : ltCalc()); return; }
+    if (leads) { $('sc-body').replaceChildren(price ? priceSection() : ltCalc()); return; }
     navBadge('nb-subcon', scNeeds(D).length);
     const open = D.lines.filter((o) => o.open), pcs = open.reduce((t, o) => t + (o.remaining || 0), 0);
     $('sc-sub').textContent = D.board.length + (D.board.length === 1 ? ' BPO' : ' BPOs') + ' · ' + D.lines.length + ' part numbers · ' + open.length + ' open · ' + qtyFmt(pcs) + ' pcs still open';
@@ -2384,7 +2442,7 @@
     return el('section', { class: 'card calc' }, el('h3', { text: 'Lead time for a part' }), el('p', { class: 'muted', text: 'Adds up the days of every routing step of the part, the same as the LT worksheet.' }),
       el('div', { class: 'ltform' }, inp, go), out);
   }
-  // ---- Price Increase Tracking (admin only): price updates sent to Skye, with status, days remaining and alerts.
+  // ---- Price Increase Tracking (everyone reads; admins add, edit and delete): price updates sent to Skye, with status, days remaining and alerts.
   // The server only returns these rows to admins (puList); the rules live in priceupdates.js.
   const PU = { rows: null, q: '', status: '', sort: 'priority', dir: 1, open: null, err: '', adding: false };
   const PU_REPLY = { none: 'No reply yet', confirmed: 'Confirmed by Skye', disputed: 'Skye questioned the price', declined: 'Not accepted by Skye' };
@@ -2409,8 +2467,8 @@
     }
     function draw() {
       const head = el('div', { class: 'puhead' }, el('div', {},
-        el('p', { class: 'muted', text: 'Price updates sent to Skye Ingraham, built from your CAMCO mailbox. Admin only. A sent email is not treated as accepted until Skye confirms.' })),
-        el('div', { class: 'puactions' }, el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '＋ Add price update', onclick: () => { PU.adding = !PU.adding; draw(); } }), el('button', { class: 'btn btn-sm', type: 'button', text: 'Refresh', onclick: load })));
+        el('p', { class: 'muted', text: 'Price updates sent to Skye Ingraham, built from the CAMCO mailbox. A sent email is not treated as accepted until Skye confirms.' + (isAdmin() ? '' : ' Read-only: an admin adds and updates these.') })),
+        el('div', { class: 'puactions' }, isAdmin() ? el('button', { class: 'btn btn-sm btn-primary', type: 'button', text: '＋ Add price update', onclick: () => { PU.adding = !PU.adding; draw(); } }) : '', el('button', { class: 'btn btn-sm', type: 'button', text: 'Refresh', onclick: load })));
       if (PU.err) { box.replaceChildren(head, el('p', { class: 'error', text: PU.err })); return; }
       const all = puView(), S = SOPrice.summarize(PU.rows, today());
       const tile = (n, label, cls, status) => el('button', { class: 'bk ' + (cls || '') + (PU.status === status && status ? ' on' : ''), type: 'button', title: status ? 'Show only: ' + status : '', onclick: () => { PU.status = PU.status === status ? '' : status || ''; draw(); } },
@@ -2454,7 +2512,7 @@
         if (isOpen) body.push(puDetail(r, COLS.length));
       });
       const table = el('div', { class: 'tablewrap' }, el('table', { class: 'datatable publ' }, el('thead', {}, thead), el('tbody', {}, body.length ? body : el('tr', {}, el('td', { colspan: COLS.length, class: 'muted', text: 'No price updates match.' })))));
-      box.replaceChildren(head, ...(PU.adding ? [puForm(null)] : []), kpis, el('div', { class: 'listtools pubar' }, chips, search), table,
+      box.replaceChildren(head, ...(PU.adding && isAdmin() ? [puForm(null)] : []), kpis, el('div', { class: 'listtools pubar' }, chips, search), table,
         el('p', { class: 'muted small', text: 'Effective Soon = within ' + SOPrice.SOON_DAYS + ' days. Days Remaining counts from today to the effective date. Click a row for the email trail.' }));
     }
     // one form for adding a price update and for editing one (r = existing row)
@@ -2497,9 +2555,9 @@
           el('div', {}, el('h4', { text: 'Source email' }), el('p', {}, el('b', { text: r.source_subject || 'Missing' })), el('p', { class: 'muted small', text: (r.source_date ? 'Dated ' + puDate(r.source_date) + ' · ' : '') + 'Outlook, ' + (r.sent_by || 'sender unknown') }),
             el('h4', { text: 'Notes' }), el('p', { text: r.notes || '—' })),
           el('div', {}, el('h4', { text: 'Email trail' }), el('ol', { class: 'putrail' }, (r.history || []).map((h) => el('li', {}, el('b', { text: puDate(h.date) + (h.time ? ' · ' + h.time : '') + ' · ' + h.who }), h.subject ? el('small', { class: 'pusub', text: h.subject }) : '', el('span', { text: h.text }))))),
-          el('div', { class: 'pucontrols' }, el('h4', { text: 'Update status' }), el('label', {}, 'Skye reply', sel), el('label', {}, 'New price in use?', impl), el('label', {}, 'Effective date', eff), save)),
-        puForm(r),
-        el('div', { class: 'pusetrow' }, el('button', { class: 'btn btn-sm', type: 'button', text: 'Delete this row', onclick: async () => {
+          isAdmin() ? el('div', { class: 'pucontrols' }, el('h4', { text: 'Update status' }), el('label', {}, 'Skye reply', sel), el('label', {}, 'New price in use?', impl), el('label', {}, 'Effective date', eff), save) : ''),
+        isAdmin() ? puForm(r) : '',
+        !isAdmin() ? '' : el('div', { class: 'pusetrow' }, el('button', { class: 'btn btn-sm', type: 'button', text: 'Delete this row', onclick: async () => {
           if (!confirm('Delete the price update for ' + r.part_no + '? This cannot be undone.')) return;
           const res = await api('puDelete', { id: r.id });
           if (!res.ok) { toast(res.error || 'Could not delete.', true); return; }
@@ -2546,6 +2604,148 @@
     frame.srcdoc = r.html || '';
     box.replaceChildren(frame);
   }
+  // ---------- Rich's Tracker: a copy of Rich's Subcontract Tracker (subcontract-china.com), made with the
+  // "Copy from Rich's tracker" bookmark (frontend/rich-export.js). That script runs on Rich's page while you are signed
+  // in there, opens this app and posts the snapshot here; we save it with this window's own sign-in (rtUpload).
+  const RICH_SITE = 'https://subcontract-china.com';
+  const RICH_ORIGINS = CFG.DEV_MODE ? [RICH_SITE, location.origin] : [RICH_SITE];
+  const RT = { data: null, tab: 'pos', q: '', closed: false, allPinc: false, pending: null, lastCopy: '' };
+  const RT_TABS = [['pos', 'PO tracking'], ['containers', 'Containers'], ['parts', 'Parts & kanban'], ['pinc', 'Price increases']];
+  const RT_CLOSED = /^(COMPLETED POS|CANCELED ORDERS|CANCELLED ORDERS|DELETED POS AND SOS)$/i;
+  const rtDash = (v) => (v === null || v === undefined || v === '' ? '—' : String(v));
+  const rtMoney = (v) => (v === null || v === undefined || v === '' || isNaN(+v) ? '—' : '$' + (+v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const rtDay = (s) => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(String(s || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: '2-digit' }) : rtDash(s); };
+  const rtPast = (s) => /^\d{4}-\d\d-\d\d$/.test(String(s || '')) && s < today();
+  const rtWhen = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? String(iso) : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+
+  window.addEventListener('message', (ev) => {
+    if (!RICH_ORIGINS.includes(ev.origin) || !ev.data || ev.data.type !== 'rich-import' || !ev.data.snapshot) return;
+    const snap = ev.data.snapshot, key = String(snap.copiedAt || '');
+    if (key && (key === RT.lastCopy || (RT.pending && RT.pending.key === key))) return;   // the bookmark repeats the message until we answer
+    RT.pending = { snap, key, source: ev.source, origin: ev.origin };
+    richImport();
+  });
+  async function richImport() {
+    const p = RT.pending; if (!p) return;
+    const answer = (ok, error) => { try { p.source && p.source.postMessage({ type: 'rich-import-result', ok, error: error || '' }, p.origin); } catch (e) { /* Rich's tab was closed */ } };
+    if (!state.token || !state.role) { $('login-msg').textContent = 'Sign in to save the copy of Rich’s tracker.'; return; }   // start() calls us again after sign-in
+    RT.pending = null; RT.lastCopy = p.key;
+    if (state.role !== 'admin' && state.role !== 'editor') { answer(false, 'your account has read-only access'); toast('Only editors and admins can copy Rich’s tracker.', true); return; }
+    toast('Saving the copy of Rich’s tracker…');
+    const r = await api('rtUpload', { snapshot: p.snap });
+    answer(!!r.ok, r.error);
+    if (!r.ok) { toast(r.error || 'Could not save the copy of Rich’s tracker.', true); return; }
+    toast('Copied from Rich’s tracker: ' + r.counts.pos + ' POs, ' + r.counts.containers + ' containers, ' + r.counts.parts + ' parts.');
+    RT.data = null; openRich();
+  }
+
+  async function openRich() {
+    if (!state.token || !state.role) return;
+    if (!(await leaveGuard())) return;
+    show('view-rich');
+    if (!RT.data) {
+      $('rt-body').replaceChildren(el('div', { class: 'card muted', text: 'Loading the copy of Rich’s tracker…' }));
+      const r = await api('rtGet');
+      if ($('view-rich').hidden) return;
+      if (!r.ok) { if (r.code === 'UNAUTHENTICATED') return showLogin(r.error); $('rt-body').replaceChildren(el('div', { class: 'card', text: r.error || 'Could not load the copy of Rich’s tracker.' })); return; }
+      RT.data = r;
+    }
+    renderRich();
+  }
+  function richHowTo(canCopy) {
+    const src = location.origin + '/rich-export.js';
+    const href = 'javascript:(function(){var s=document.createElement(\'script\');s.src=\'' + src + '?\'+Date.now();document.body.appendChild(s);})()';
+    const bm = el('a', { class: 'btn btn-primary rt-bm', href, title: 'Drag this to your bookmarks bar', text: '⭳ Copy from Rich’s tracker' });
+    bm.onclick = (e) => { e.preventDefault(); toast('Drag the button to your bookmarks bar, then click the bookmark on Rich’s tracker.'); };
+    return el('details', { class: 'card rt-howto', open: !RT.data || RT.data.empty ? '' : null },
+      el('summary', { text: canCopy ? 'How to refresh this copy' : 'Where this data comes from' }),
+      canCopy ? el('ol', {},
+        el('li', {}, 'Drag this button to your browser’s bookmarks bar (once): ', bm),
+        el('li', {}, 'Open ', el('a', { href: RICH_SITE, target: '_blank', rel: 'noopener', text: 'Rich’s Subcontract Tracker' }), ' and sign in with your CAMCO email code.'),
+        el('li', {}, 'When the home screen has loaded, click the bookmark. It opens this app and saves a copy under your sign-in. Nothing is changed on Rich’s site.'))
+        : el('p', { class: 'muted', text: 'An editor copies Rich’s Subcontract Tracker (subcontract-china.com) into the app. Ask one to refresh it if the data looks old.' }));
+  }
+  function renderRich() {
+    const r = RT.data, box = $('rt-body'), sub = $('rt-sub');
+    if (r.empty || !r.snap) {
+      sub.textContent = 'A copy of Rich’s Subcontract Tracker (subcontract-china.com).';
+      box.replaceChildren(el('div', { class: 'card', text: 'Nothing has been copied from Rich’s tracker yet.' }), richHowTo(r.canCopy));
+      return;
+    }
+    const s = r.snap, c = r.counts || {};
+    const age = r.uploadedAt ? Math.floor((Date.now() - new Date(r.uploadedAt)) / 864e5) : null;
+    sub.textContent = 'Copied ' + rtWhen(r.uploadedAt) + ' by ' + niceName(r.uploadedBy || '') + (s.dataAt ? ' · Rich’s data from ' + rtWhen(s.dataAt) : '') + (s.rev ? ' · tracker ' + s.rev : '');
+    const kpis = el('div', { class: 'kpis' },
+      richKpi(age !== null && age >= 2 ? 'warn' : 'info', age === null ? '—' : age === 0 ? 'Today' : age + ' d', 'Copy age', age !== null && age >= 2 ? 'Copy again from Rich’s tracker' : 'Copied ' + rtWhen(r.uploadedAt)),
+      richKpi('info', c.openPos, 'Open POs', (c.pos || 0) + ' in the workbook', 'pos'),
+      richKpi('info', c.onTheWay, 'Containers on the way', (c.containers || 0) + ' containers', 'containers'),
+      richKpi('info', c.activeParts, 'Active parts', (c.parts || 0) + ' on the parts list', 'parts'),
+      richKpi(c.noAnswer ? 'warn' : 'ok', c.noAnswer, 'Price increases, no answer yet', 'Leo’s workbook', 'pinc'));
+    const tabs = el('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Rich’s tracker data' }, RT_TABS.map(([k, label]) =>
+      el('button', { class: 'tab', role: 'tab', type: 'button', 'aria-selected': String(RT.tab === k), text: label, onclick: () => { RT.tab = k; renderRich(); } })));
+    const search = el('input', { type: 'search', class: 'rt-q', placeholder: 'Search part, PO, SO, vendor, container…', value: RT.q, 'aria-label': 'Search' });
+    search.oninput = () => { RT.q = search.value; const t = $('rt-table'); if (t) t.replaceWith(richTable(s)); };
+    const chk = (prop, label) => el('label', { class: 'rt-chk' }, (() => { const cb = el('input', { type: 'checkbox' }); cb.checked = RT[prop]; cb.onchange = () => { RT[prop] = cb.checked; const t = $('rt-table'); if (t) t.replaceWith(richTable(s)); }; return cb; })(), ' ' + label);
+    const tools = el('div', { class: 'rt-tools' }, search, RT.tab === 'pos' ? chk('closed', 'Show completed, canceled and deleted') : RT.tab === 'pinc' ? chk('allPinc', 'Include parts not on the subcontract parts list') : '');
+    box.replaceChildren(kpis, tabs, tools, richTable(s), richHowTo(r.canCopy));
+  }
+  function richKpi(tone, v, label, sub, tab) {
+    const k = el(tab ? 'button' : 'div', { class: 'kpi ' + tone + (tab ? ' kpi-go' : ''), type: tab ? 'button' : null }, el('div', { class: 'kv', text: rtDash(v) }), el('div', { class: 'kl', text: label }), el('div', { class: 'muted small', text: sub || '' }));
+    if (tab) k.onclick = () => { RT.tab = tab; renderRich(); };
+    return k;
+  }
+  const rtMatch = (vals) => { const q = RT.q.trim().toLowerCase(); return !q || vals.some((v) => String(v === null || v === undefined ? '' : v).toLowerCase().includes(q)); };
+  function rtTable(head, rows, empty) {
+    return el('div', { class: 'tablewrap card rt-wrap', id: 'rt-table' }, rows.length
+      ? el('table', { class: 'datatable rt-table' }, el('thead', {}, el('tr', {}, head.map((h) => el('th', { text: h })))), el('tbody', {}, rows))
+      : el('p', { class: 'muted', text: empty }));
+  }
+  const td = (v, cls) => el('td', { class: cls || '', text: rtDash(v) });
+  const tdDay = (v, warnIfPast) => el('td', { class: 'nowrap' + (warnIfPast && rtPast(v) ? ' sc-bad-text' : ''), text: rtDay(v) });
+  function richTable(s) {
+    if (RT.tab === 'pos') {
+      let list = s.pos.filter((p) => (RT.closed || !RT_CLOSED.test(p.section)) && rtMatch([p.part, p.cpn, p.po, p.so, p.vendor, p.cont, p.cust, p.section, p.initiator]));
+      const rows = []; let sec = null;
+      list.forEach((p) => {
+        if (p.section !== sec) { sec = p.section; rows.push(el('tr', { class: 'rt-sec' }, el('td', { colspan: 12, text: sec + ' (' + list.filter((x) => x.section === sec).length + ')' }))); }
+        const open = !RT_CLOSED.test(p.section) && !p.delivered && !p.stockRecv;
+        rows.push(el('tr', {}, td(p.po, 'nowrap strong'), td(p.part), td(p.cpn), td(p.cust), td(p.vendor), td(p.so), td(p.qty, 'num'),
+          td(p.cont), tdDay(p.confShip || p.shipPo, open && !p.shipped), tdDay(p.expDel, open), tdDay(p.delivered), tdDay(p.stockRecv)));
+      });
+      return rtTable(['PO #', 'Part', 'Customer part', 'Cust.', 'Vendor', 'SO #', 'Qty', 'Container', 'Ship (per PO)', 'Expected at CAMCO', 'Delivered', 'Stockroom received'], rows, 'No POs match.');
+    }
+    if (RT.tab === 'containers') {
+      const list = s.containers.filter((c) => rtMatch([c.id, c.vendor, c.bpo, c.ship, ...c.pos.map((p) => p.po + ' ' + p.part + ' ' + p.so)]))
+        .sort((a, b) => (a.stage === 9) - (b.stage === 9) || String(a.eta || '9999').localeCompare(String(b.eta || '9999')));   // no ETA last
+      const rows = list.map((c) => {
+        const stage = c.stage ? s.stages[c.stage - 1] : '—';
+        const dots = el('span', { class: 'rt-dots', title: s.stages.map((n, i) => n + ': ' + rtDay(c.dates[i])).join('\n') }, s.stages.map((n, i) => el('i', { class: c.stage && i < c.stage ? 'on' : '' })));
+        return el('tr', {}, td(c.id, 'nowrap strong'), td(c.vendor), el('td', {}, dots, ' ', el('span', { class: 'badge ' + (c.stage === 9 ? 'sc-ok' : c.late ? 'sc-bad' : 'sc-muted'), text: (c.stage || '—') + '/9 ' + stage })),
+          tdDay(c.eta, c.stage !== 9), td((c.pcs || 0).toLocaleString(), 'num'), td(c.pos.map((p) => p.po + (p.part ? ' (' + p.part + ')' : '')).join(', '), 'rt-pos'), td(rtMoney(c.sell), 'num'));
+      });
+      return rtTable(['Container', 'Vendor', 'Stage (hover for dates)', 'Delivery / ETA', 'Pieces', 'POs inside (part)', 'Sell value'], rows, 'No containers match.');
+    }
+    if (RT.tab === 'parts') {
+      const list = s.parts.filter((p) => rtMatch([p.part, p.cpn, p.cust, p.vendor, p.coord, p.status, p.kanban && p.kanban.stage]))
+        .sort((a, b) => (/^active$/i.test(b.status) - /^active$/i.test(a.status)) || (b.usage - a.usage));
+      const rows = list.map((p) => {
+        const k = p.kanban, lots = k && k.lots && k.lots.length ? k.lots.map((l) => (l.lot || 'lot') + ': ' + (l.qty || '?') + ' pcs, ETA ' + rtDay(l.eta)).join('\n') : '';
+        return el('tr', {}, td(p.part, 'nowrap strong'), td(p.cpn), td(p.cust), td(p.rev), el('td', {}, el('span', { class: 'badge ' + (/^active$/i.test(p.status) ? 'sc-ok' : 'sc-muted'), text: rtDash(p.status) })),
+          td(p.vendor), td(p.coord), td(p.usage ? p.usage.toLocaleString() : '—', 'num'), td(rtMoney(p.sell), 'num'), td(rtMoney(p.ddp), 'num'),
+          el('td', { class: 'num' + (p.margin !== null && p.margin < 30 ? ' sc-bad-text' : ''), text: p.margin === null ? '—' : p.margin + '%' }),
+          el('td', { title: lots }, k ? el('div', {}, el('div', { text: rtDash(k.stage) }), el('div', { class: 'muted small', text: [k.status, k.lots && k.lots.length ? k.lots.length + ' lot(s)' : ''].filter(Boolean).join(' · ') })) : '—'));
+      });
+      return rtTable(['Part', 'Customer part', 'Cust.', 'Rev', 'Status', 'Vendor', 'Coordinator', 'Usage / yr', 'Sell', 'DDP', 'Margin', 'Kanban stage'], rows, 'No parts match.');
+    }
+    const list = s.pinc.filter((r) => (RT.allPinc || r.part) && rtMatch([r.cpn, r.part, r.vendor, r.cust, r.status, r.source]))
+      .sort((a, b) => (b.latest - a.latest) || String(b.asked).localeCompare(String(a.asked)));
+    const tone = (st) => /^accept/i.test(st) ? 'sc-ok' : /^den/i.test(st) ? 'sc-bad' : /^(unknown|no status)$/i.test(st) ? 'sc-warn' : 'sc-muted';
+    const rows = list.map((r) => el('tr', { class: r.latest ? '' : 'rt-old' }, td(r.cpn, 'nowrap strong'), td(r.part), td(r.cust), td(r.vendor), tdDay(r.asked), td(rtMoney(r.current), 'num'), td(rtMoney(r.requested), 'num'),
+      td(r.pct === null ? '—' : r.pct + '%', 'num'), el('td', {}, el('span', { class: 'badge ' + tone(r.status), text: /^(unknown|no status)$/i.test(r.status) ? 'No answer yet' : r.status })), tdDay(r.decided), td(r.source), td(r.latest ? 'Latest' : 'Earlier', 'muted small')));
+    return rtTable(['Customer part', 'Part', 'Cust.', 'Vendor', 'Asked', 'Current', 'Requested', '%', 'Status', 'Decided', 'Source', ''], rows, 'No price increase requests match.');
+  }
+  $('nav-rich').onclick = openRich;
+  $('rt-reload').onclick = () => { RT.data = null; openRich(); };
   // ---------- SO Review (admins only): release documents checked against the app by the review PC (agent/so-review-agent.js)
   const SR = { data: null, filter: 'all', folder: 'need', q: '', open: new Set() };
   const SR_TONE = { PASS: 'sc-ok', FAIL: 'sc-bad', 'MISSING DOCUMENT': 'sc-warn', 'PENDING REVIEW': 'sc-muted' };

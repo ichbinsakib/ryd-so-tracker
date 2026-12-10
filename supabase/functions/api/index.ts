@@ -420,6 +420,19 @@ var SOCore = (function () {
     return { ok: true, rows: clean, skipped: skipped };
   }
 
+  // ---- customer-supplied material: nothing to quote or buy ----
+  // Steel type (from STEEL USAGE), material code or material supplier saying CUSTOMER SUPPLIED / FURNISHED / PROVIDED.
+  var CUSTOMER_SUPPLIED_RE = /CUSTOMER[\s_-]*(SUPPLIED|FURNISHED|PROVIDED)/i;
+  /** d = values by field key (raw or display text). */
+  function isCustomerSupplied(d) {
+    d = d || {};
+    return ['steel_type', 'material_code', 'supplier'].some(function (k) { return CUSTOMER_SUPPLIED_RE.test(String(d[k] === undefined || d[k] === null ? '' : d[k])); });
+  }
+  // fields that only matter when CAMCO buys the material: never "missing" and counted as done in the SO release % for customer-supplied material
+  var CUSTOMER_SUPPLIED_NA = ['verify_qty_per_bar', 'qty_requested', 'req_mat_quote', 'mat_quote_request_date', 'need_followup', 'followups_required', 'followup_email_dates',
+    'quote_received', 'quote_receive_date', 'traveller_mat_price_piece', 'total_price_quote', 'update_mat_cost_traveller', 'update_mat_cost_date',
+    'quote_approve_date', 'po_receive_date', 'po_no_1', 'po_mention_bar_size', 'price_on_po', 'po_approve_date'];
+
   // ---- STEEL USAGE lookup check + upload ----
   var LOOKUP_KEYS = ['steel_type', 'router_bar_size', 'qty_per_bar'];
 
@@ -427,11 +440,13 @@ var SOCore = (function () {
   function lookupChecks(rec) {
     if (!normalizePart(rec.values.part_no)) return null;
     var out = {};
+    var cs = isCustomerSupplied(rec.display) || isCustomerSupplied(rec.values);
     LOOKUP_KEYS.forEach(function (k) {
       var raw = rec.display[k];
       var v = String(raw === undefined || raw === null ? '' : raw).trim();
       var label = BY_KEY[k].label;
-      if (v === '' || v === '-' || v.charAt(0) === '#') out[k] = { state: 'issue', reason: 'No ' + label + ' found in STEEL USAGE for this part' };
+      if (cs && k !== 'steel_type' && (v === '' || v === '-' || v.charAt(0) === '#' || /^x$/i.test(v) || (k === 'qty_per_bar' && parsePrice(v) === 0))) out[k] = { state: 'na', reason: 'Not needed: customer-supplied material' };
+      else if (v === '' || v === '-' || v.charAt(0) === '#') out[k] = { state: 'issue', reason: 'No ' + label + ' found in STEEL USAGE for this part' };
       else if (k === 'qty_per_bar' && parsePrice(v) === 0) out[k] = { state: 'issue', reason: label + ' is 0 in STEEL USAGE' };
       else out[k] = { state: 'ok' };
     });
@@ -575,6 +590,7 @@ var SOCore = (function () {
     parseEmailList: parseEmailList, roleFor: roleFor, checkTokenInfo: checkTokenInfo,
     normalizePart: normalizePart, parsePrice: parsePrice, buildStockIndex: buildStockIndex,
     priceCheck: priceCheck, validateStockUpload: validateStockUpload, validateStockItems: validateStockItems,
+    isCustomerSupplied: isCustomerSupplied, CUSTOMER_SUPPLIED_NA: CUSTOMER_SUPPLIED_NA,
     lookupChecks: lookupChecks, validateSteelUpload: validateSteelUpload, safeCellText: safeCellText,
     ROLES: ROLES, ROLE_RANK: ROLE_RANK, MAX_USERS: MAX_USERS, validateUser: validateUser, mergeUsers: mergeUsers,
     INTAKE_KEYS: INTAKE_KEYS, INTAKE_REQUIRED: INTAKE_REQUIRED, INTAKE_CHECK_REQUIRED: INTAKE_CHECK_REQUIRED, intakeInfo: intakeInfo, peopleList: peopleList, planCreate: planCreate, normSo: normSo,
@@ -640,11 +656,12 @@ var SOCalc = (function () {
     return isNaN(n) ? null : n;
   }
 
-  function counta(d, from, to) {
+  function counta(d, from, to, na) {
     var typed = 0, calc = 0;
     Core.FIELDS.forEach(function (f) {
       if (f.index < from || f.index > to) return;
-      if (f.calc) calc++; else if (!blank(d[f.key])) typed++;   // formula cells count as non-empty, as COUNTA does
+      // formula cells count as non-empty, as COUNTA does; fields that do not apply (na) count as done
+      if (f.calc) calc++; else if (!blank(d[f.key]) || (na && na.indexOf(f.key) >= 0)) typed++;
     });
     return { n: typed + calc, cols: to - from + 1 };
   }
@@ -656,10 +673,12 @@ var SOCalc = (function () {
     var steel = part && ctx.steelByPart ? ctx.steelByPart(part) : null;
     var stockPart = part && ctx.stockByPart ? ctx.stockByPart(part) : null;
     var out = {};
+    // customer-supplied material: nothing to quote or buy (steel type from STEEL USAGE, material code or supplier says so)
+    var custSupplied = Core.isCustomerSupplied({ steel_type: steel ? steel.steelType : '', material_code: d.material_code, supplier: d.supplier });
 
     function bar(from, to) {
       if (blank(d.part_no)) return text('');
-      var c = counta(d, from, to);
+      var c = counta(d, from, to, custSupplied ? Core.CUSTOMER_SUPPLIED_NA : null);
       return text(c.n === 0 ? '0%' : fmtPct(c.n / c.cols));
     }
     out.so_release_status_bar = function () { return bar(K.part_no.index, K.update_date.index); };       // G..BI
@@ -686,6 +705,7 @@ var SOCalc = (function () {
       return reqFt;
     };
     out.req_lbs = function () {
+      if (custSupplied) return text('-');   // nothing to buy, so no weight to order
       var bt = String(d.bar_type === undefined || d.bar_type === null ? '' : d.bar_type), ft = out.req_ft();
       function dia() {
         var m = String(d.material_code === undefined || d.material_code === null ? '' : d.material_code), i = m.indexOf(' ');
@@ -1345,6 +1365,68 @@ var SOSub = (function () {
 if (typeof module !== 'undefined' && module.exports) module.exports = SOSub;
 
 /**
+ * Rich's Subcontract Tracker (subcontract-china.com) snapshot: checked and trimmed before it is stored.
+ * The snapshot is made in the browser by frontend/rich-export.js while someone is signed in to Rich's tracker,
+ * handed to the app window and uploaded with rtUpload. Only the listed fields are kept, every text is capped,
+ * so the stored copy can never carry anything else.
+ */
+var Rich = (function () {
+  'use strict';
+  var MAX = { pos: 3000, containers: 500, parts: 3000, pinc: 5000, conPos: 300, lots: 100, text: 300 };
+  var PO_KEYS = ['section', 'part', 'rev', 'cust', 'cpn', 'po', 'cont', 'oc', 'vendor', 'initiator', 'shipPo', 'expDel', 'so', 'qty', 'amount', 'ddp', 'method',
+    'submitted', 'confirmed', 'confShip', 'estShip', 'shipped', 'departed', 'etaPort', 'atPort', 'delivered', 'stockRecv', 'qtyRecv', 'allRecv'];
+  var STAGES = ['Started production', 'Loading container', 'At China port', 'Loaded on ship', 'Sailing', 'At U.S. port', 'Being unloaded', 'In transit to CAMCO', 'Delivered'];
+  // sections of Isiaq's ORDER STATUS tab that are finished: hidden by default on the PO tab
+  var CLOSED_SECTIONS = /^(COMPLETED POS|CANCELED ORDERS|CANCELLED ORDERS|DELETED POS AND SOS)$/i;
+
+  function t(v, n) { return String(v === undefined || v === null ? '' : v).replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, n || MAX.text); }
+  function num(v) { var n = typeof v === 'number' ? v : parseFloat(String(v === undefined || v === null ? '' : v).replace(/[$,\s]/g, '')); return isFinite(n) ? n : null; }
+  function d(v) { var s = t(v, 40); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : s.slice(0, 40); }
+  function arr(v, max) { return Array.isArray(v) ? v.slice(0, max) : []; }
+  function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = t(o && o[k]); }); return r; }
+
+  /** -> {ok, snap, counts} or {ok:false, error} */
+  function clean(s) {
+    if (!s || typeof s !== 'object' || s.v !== 1) return { ok: false, error: 'This is not a snapshot from Rich\'s tracker. Use the "Copy from Rich\'s tracker" bookmark.' };
+    var pos = arr(s.pos, MAX.pos).filter(function (p) { return p && t(p.po); }).map(function (p) { return pick(p, PO_KEYS); });
+    var containers = arr(s.containers, MAX.containers).filter(function (c) { return c && t(c.id); }).map(function (c) {
+      var st = num(c.stage);
+      return { id: t(c.id, 60), vendor: t(c.vendor, 80), stage: st !== null && st >= 1 && st <= 9 ? Math.round(st) : null, dates: arr(c.dates, 9).map(d), eta: d(c.eta),
+        pcs: num(c.pcs) || 0, sell: num(c.sell) || 0, late: c.late === true, ship: t(c.ship, 120), forwarder: t(c.forwarder, 120), bpo: t(c.bpo, 120),
+        pos: arr(c.pos, MAX.conPos).map(function (p) { return { po: t(p && p.po, 30), part: t(p && p.part, 60), so: t(p && p.so, 30), qty: num(p && p.qty) || 0, section: t(p && p.section, 120) }; }) };
+    });
+    var parts = arr(s.parts, MAX.parts).filter(function (p) { return p && (t(p.part) || t(p.cpn)); }).map(function (p) {
+      var k = p.kanban && typeof p.kanban === 'object' ? { stage: t(p.kanban.stage, 120), status: t(p.kanban.status, 120), start: d(p.kanban.start), vendor: t(p.kanban.vendor, 80), rfq: d(p.kanban.rfq),
+        lots: arr(p.kanban.lots, MAX.lots).map(function (l) { return { lot: t(l && l.lot, 40), etd: d(l && l.etd), eta: d(l && l.eta), qty: num(l && l.qty) }; }) } : null;
+      return { part: t(p.part, 60), cpn: t(p.cpn, 60), cust: t(p.cust, 40), rev: t(p.rev, 20), status: t(p.status, 40), coord: t(p.coord, 60), vendor: t(p.vendor, 80),
+        usage: num(p.usage) || 0, sell: num(p.sell), ddp: num(p.ddp), margin: num(p.margin), complexity: t(p.complexity, 30), kanban: k };
+    });
+    var pinc = arr(s.pinc, MAX.pinc).filter(function (r) { return r && t(r.cpn); }).map(function (r) {
+      return { cpn: t(r.cpn, 60), part: t(r.part, 60), vendor: t(r.vendor, 80), cust: t(r.cust, 40), latest: r.latest === true, asked: d(r.asked), current: num(r.current), requested: num(r.requested),
+        pct: num(r.pct), status: t(r.status, 40) || 'No status', decided: d(r.decided), source: t(r.source, 60) };
+    });
+    if (!pos.length && !containers.length && !parts.length) return { ok: false, error: 'The snapshot is empty. Wait until Rich\'s tracker has finished loading, then copy again.' };
+    var snap = { v: 1, copiedAt: t(s.copiedAt, 40), dataAt: t(s.dataAt, 40), workbookBy: t(s.workbookBy, 60), rev: t(s.rev, 20), priceSource: t(s.priceSource, 200),
+      stages: STAGES, pos: pos, containers: containers, parts: parts, pinc: pinc };
+    return { ok: true, snap: snap, counts: counts(snap) };
+  }
+
+  function isOpenPo(p) { return !CLOSED_SECTIONS.test(String(p.section || '').trim()); }
+  function counts(s) {
+    return {
+      openPos: s.pos.filter(isOpenPo).length, pos: s.pos.length,
+      containers: s.containers.length, onTheWay: s.containers.filter(function (c) { return c.stage && c.stage < 9; }).length,
+      activeParts: s.parts.filter(function (p) { return /^active$/i.test(p.status); }).length, parts: s.parts.length,
+      // like Rich's tile: only parts on the subcontract parts list, latest request still unanswered
+      noAnswer: s.pinc.filter(function (r) { return r.latest && r.part && /^(unknown|no status)$/i.test(r.status); }).length
+    };
+  }
+
+  return { clean: clean, counts: counts, isOpenPo: isOpenPo, STAGES: STAGES, CLOSED_SECTIONS: CLOSED_SECTIONS };
+})();
+if (typeof module !== 'undefined') module.exports = Rich;
+
+/**
  * Shop Order lifecycle: where an SO is in the 13-stage workflow, what is waiting on whom, what the next action is,
  * and whether it needs the coordinator's attention. Pure JavaScript (Node, Deno and the browser: the frontend gets a
  * generated copy as frontend/lifecycle.js). Nothing is assumed complete without evidence in the record.
@@ -1392,15 +1474,19 @@ var SOLife = (function () {
     // ---- facts from the record
     var req = num(d, 'req_ft'), avail = num(d, 'avail_ft');
     var stockOK = req !== null && req > 0 && avail !== null && avail >= req;
-    var quoteNeeded = txt(d, 'req_mat_quote').toUpperCase() !== 'NO' && !stockOK;
+    // customer-supplied material (steel type, material code or supplier says so): nothing to quote, buy or receive against a PO
+    var custSupplied = ['steel_type', 'material_code', 'supplier'].some(function (k) { return /CUSTOMER[\s_-]*(SUPPLIED|FURNISHED|PROVIDED)/i.test(txt(d, k)); });
+    var quoteNeeded = txt(d, 'req_mat_quote').toUpperCase() !== 'NO' && !stockOK && !custSupplied;
     var quoteRequested = has(d, 'mat_quote_request_date'), quoteReceived = has(d, 'quote_receive_date') || /^(y|stock)/i.test(txt(d, 'quote_received'));
     var soReq = date(d, 'so_req_date'), soNo = has(d, 'so_no');
     var poCreated = has(d, 'po_no_1') || has(d, 'po_receive_date'), poApproved = has(d, 'po_approve_date');
-    var poNeeded = !stockOK || poCreated || poApproved;
+    // a PO recorded anyway (number or approval) is still followed; a stray PO receive date alone is not, for customer-supplied material
+    var poNeeded = (!stockOK && !custSupplied) || (custSupplied ? has(d, 'po_no_1') : poCreated) || poApproved;
     var released = has(d, 'charllete_jay_release_date'), matReceived = has(d, 'mat_receive_date_stockroom');
     var docMissing = DOCS.filter(function (x) { return !yes(d, x[0]); }).map(function (x) { return x[1]; });
     var promised = date(d, 'po_due_date'), required = date(d, 'mat_required_date') || due;
     var supplier = txt(d, 'supplier');
+    var steelOK = has(d, 'steel_type') && has(d, 'router_bar_size') && has(d, 'qty_per_bar');
     // An acknowledgment date is evidence of the acknowledgment even when the status column was not filled in (an explicit DISCREPANCY still wins).
     var ackStatus = txt(d, 'ack_status').toUpperCase(), ackDone = ackStatus === 'RECEIVED' || (has(d, 'ack_date') && ackStatus !== 'DISCREPANCY');
 
@@ -1442,10 +1528,10 @@ var SOLife = (function () {
       why('warn', 'Marked closed without a close date or evidence');
     } else if (so === 'PENDING' && !progressed) {
       at(1, 'Awaiting Decision', 'Decide whether an SO is needed (Yes or No)', 'me', '', today);
-    } else if (!progressed && (!has(d, 'part_no') || !has(d, 'customer') || !has(d, 'so_qty') || !(has(d, 'steel_type') && has(d, 'router_bar_size') && has(d, 'qty_per_bar')))) {
+    } else if (!progressed && (!has(d, 'part_no') || !has(d, 'customer') || !has(d, 'so_qty') || !(custSupplied || steelOK))) {
       var miss = [];
       if (!has(d, 'part_no')) miss.push('part number'); if (!has(d, 'customer')) miss.push('customer'); if (!has(d, 'so_qty')) miss.push('SO quantity');
-      if (!(has(d, 'steel_type') && has(d, 'router_bar_size') && has(d, 'qty_per_bar'))) miss.push('steel data (STEEL USAGE)');
+      if (!(custSupplied || steelOK)) miss.push('steel data (STEEL USAGE)');
       at(2, 'In Progress', 'Confirm quantity and requirements: missing ' + miss.join(', '), 'me', '', today);
     } else if (preSO && quoteNeeded && !quoteRequested && !quoteReceived) {
       at(3, 'In Progress', 'Request the material quote' + (supplier ? ' from ' + supplier : ''), 'me', '', today);
@@ -1517,7 +1603,8 @@ var SOLife = (function () {
       if (released && poNeeded && !matReceived && !poApproved) why('warn', poCreated ? 'PO approval not recorded' : 'Material PO not recorded');
       if (released && poNeeded && poApproved && !ackDone) why('info', 'Supplier acknowledgment not recorded');
       if (progressed && !soNo) why('warn', 'SO number not recorded');
-      if (progressed && !(has(d, 'steel_type') && has(d, 'router_bar_size') && has(d, 'qty_per_bar'))) why('info', 'Steel data missing: material need cannot be calculated');
+      if (progressed && !custSupplied && !steelOK) why('info', 'Steel data missing: material need cannot be calculated');
+      if (custSupplied) why('info', 'Customer-supplied material: no quote or PO needed');
     }
 
     // ---- which report section it belongs to (each SO appears once, highest first)
@@ -1547,7 +1634,7 @@ var SOLife = (function () {
     return {
       stage: r.stage, stageKey: STAGES[r.stage - 1][0], stageLabel: STAGES[r.stage - 1][1], status: r.status, initial: r.initial, final: r.final,
       next: r.next, owner: r.owner, waitingOn: r.waitingOn, actionDate: nextActionDue, followup: r.followup ? iso(r.followup) : '', followupDue: !!followDue,
-      matStatus: r.matStatus, reasons: reasons, section: sec, closedOn: r.closedOn ? iso(r.closedOn) : '', steps: steps,
+      matStatus: r.matStatus, customerSupplied: custSupplied, reasons: reasons, section: sec, closedOn: r.closedOn ? iso(r.closedOn) : '', steps: steps,
       docs: { missing: docMissing, total: DOCS.length }, daysToDue: due ? diff(due, today) : null,
       rank: (hasCrit ? 0 : 1) * 100000 + (due ? Math.max(0, diff(due, today) + 5000) : 9000)
     };
@@ -1914,7 +2001,7 @@ var SOService = (function () {
     var stock = readStockInfo(adapter);
     // only the columns the dashboard shows (status, bars, customer, part, qty, due date, SO#, quote flags)
     var DASH_KEYS = ['status', 'so_release_status_bar', 'mat_status_bar', 'customer', 'part_no', 'so_qty', 'due_date', 'so_no', 'req_mat_quote', 'quote_received',
-      'steel_type', 'bar_type', 'router_bar_size', 'qty_per_bar', 'req_bar', 'req_ft', 'req_lbs', 'avail_ft', 'champion', 'so_type', 'kanban_or_po', 'po_due_date',
+      'steel_type', 'material_code', 'bar_type', 'router_bar_size', 'qty_per_bar', 'req_bar', 'req_ft', 'req_lbs', 'avail_ft', 'champion', 'so_type', 'kanban_or_po', 'po_due_date',
       'quote_receive_date', 'quote_approve_date', 'po_approve_date', 'po_receive_date', 'po_no_1', 'date_of_send', 'charllete_jay_release_date', 'mat_receive_date_stockroom',
       'invoice_received_finance', 'invoice_no', 'so_close_date',
       'so_req_date', 'mat_quote_request_date', 'print_traveller', 'print_router', 'print_part_prints', 'print_req_po', 'verify_by_sakib', 'avail_ft',
@@ -1937,7 +2024,7 @@ var SOService = (function () {
       cc[status] = (cc[status] || 0) + 1;
       if (!req.includeClosed && status === '4.CLOSE') return;
       var dd = {}; DASH_KEYS.forEach(function (k) { dd[k] = dashText(v[K[k].index]); });
-      var lc = life.describe(dd, today);
+      var lc = life.describe(dd, today), custSupplied = Core.isCustomerSupplied(dd);
       rows.push({
         id: idIndex >= 0 ? v[idIndex] || null : null, so_no: v[K.so_no.index], part_no: v[K.part_no.index], customer: v[K.customer.index],
         status: status, soBar: Core.pctNum(v[K.so_release_status_bar.index]), matBar: Core.pctNum(v[K.mat_status_bar.index]),
@@ -1947,7 +2034,8 @@ var SOService = (function () {
         champion: dashText(v[K.champion.index]), soType: dashText(v[K.so_type.index]), kanbanOrPo: dashText(v[K.kanban_or_po.index]), poDue: dashText(v[K.po_due_date.index]),
         matReceived: !blank(v[K.mat_receive_date_stockroom.index]) && v[K.mat_receive_date_stockroom.index] !== '-',
         statusSince: r.since || null,   // when the SO entered its current status (database version only)
-        missing: BAR_FIELDS.filter(function (f) { return blank(v[f.index]); }).map(function (f) { return f.key; })
+        customerSupplied: custSupplied,
+        missing: BAR_FIELDS.filter(function (f) { return blank(v[f.index]) && !(custSupplied && Core.CUSTOMER_SUPPLIED_NA.indexOf(f.key) >= 0); }).map(function (f) { return f.key; })
       });
     });
     // lowest progress first (unknown bars last)
@@ -3083,7 +3171,9 @@ async function ltAction(req: any, role: string | null) {
 // Price Increase Tracking: price updates sent to Skye. Admin only, enforced here (the rows never leave the server for other roles).
 const PU_REPLIES = ['none', 'confirmed', 'disputed', 'declined'];
 async function puAction(req: any, email: string, role: string | null) {
-  if (role !== 'admin') return fail('FORBIDDEN', 'Only an admin can use Price Increase Tracking.');
+  // everyone signed in may read the list; only admins add, change or delete
+  if (!role) return fail('FORBIDDEN', 'You are not allowed to use this app.');
+  if (req.action !== 'puList' && role !== 'admin') return fail('FORBIDDEN', 'Only an admin can change Price Increase Tracking.');
   if (req.action === 'puList') {
     const r = await sb.from('price_updates').select('id,part_no,prev_price,new_price,orig_new_price,sent_by,sent_date,revised_date,effective_date,reply,reply_date,implemented,source_subject,source_date,notes,history').order('effective_date', { ascending: true, nullsFirst: true });
     if (r.error) return fail('SERVER_ERROR', r.error.message);
@@ -3425,6 +3515,32 @@ async function stAction(req: any, email: string, role: string | null) {
   return { ok: true };
 }
 
+// ---- Rich's Subcontract Tracker: a snapshot copied from subcontract-china.com by a signed-in editor (rtUpload); everyone reads it (rtGet)
+async function rtAction(req: any, email: string, role: string | null) {
+  if (!role) return fail('FORBIDDEN', 'You are not allowed to use this app.');
+  if (req.action === 'rtGet') {
+    const r = await sb.from('rich_snapshots').select('data,counts,data_at,uploaded_by,created_at').order('created_at', { ascending: false }).limit(1);
+    if (r.error) return fail('SERVER_ERROR', r.error.message);
+    if (!r.data || !r.data[0]) return { ok: true, empty: true, canCopy: role === 'admin' || role === 'editor' };
+    const x: any = r.data[0];
+    if (req.summary === true) return { ok: true, counts: x.counts || {}, dataAt: x.data_at, uploadedBy: x.uploaded_by, uploadedAt: x.created_at };
+    return { ok: true, snap: x.data, counts: x.counts || {}, dataAt: x.data_at, uploadedBy: x.uploaded_by, uploadedAt: x.created_at, canCopy: role === 'admin' || role === 'editor' };
+  }
+  if (req.action === 'rtUpload') {
+    if (role !== 'admin' && role !== 'editor') return fail('FORBIDDEN', 'You have read-only access.');
+    const c = Rich.clean(req.snapshot);
+    if (!c.ok) return fail('INVALID', c.error);
+    const ins = await sb.from('rich_snapshots').insert({ data: c.snap, counts: c.counts, data_at: c.snap.dataAt || c.snap.copiedAt, uploaded_by: email });
+    if (ins.error) return fail('SERVER_ERROR', ins.error.message);
+    // keep the last 30 copies
+    const old = await sb.from('rich_snapshots').select('id').order('created_at', { ascending: false }).range(30, 500);
+    if (!old.error && old.data && old.data.length) await sb.from('rich_snapshots').delete().in('id', old.data.map((o: any) => o.id));
+    await sb.from('app_audit').insert({ user_email: email, field: 'RICH TRACKER COPY', new_value: c.counts.pos + ' POs, ' + c.counts.containers + ' containers, ' + c.counts.parts + ' parts' });
+    return { ok: true, counts: c.counts };
+  }
+  return fail('BAD_REQUEST', 'Unknown action.');
+}
+
 // ---- status reminders: called by pg_cron every 15 minutes with a shared secret (no user session)
 const REMIND_TO = Deno.env.get('REMIND_TO') || 'sahamed@camcomfginc.com';
 const APP_URL = 'https://so.amanasystem.com';
@@ -3726,6 +3842,7 @@ async function handleRequest(req: any) {
   if (req.action === 'ltLookup') return await ltAction(req, role);
   if (typeof req.action === 'string' && req.action.startsWith('sr')) return await srAction(req, email, role);
   if (req.action === 'stGet' || req.action === 'stUpload') return await stAction(req, email, role);
+  if (req.action === 'rtGet' || req.action === 'rtUpload') return await rtAction(req, email, role);
   if (typeof req.action === 'string' && req.action.startsWith('pu')) return await puAction(req, email, role);
 
   const opts = await prefetch(req, email, role, users, cfg);
@@ -3776,7 +3893,7 @@ Deno.serve(async (request: Request) => {
     if (!body || body.length > 14_000_000) return reply(fail('BAD_REQUEST', 'Bad request size.'), origin);
     req = JSON.parse(body);
     const big = body.length > 100_000;
-    if (big && !['uploadStock', 'uploadStockItems', 'uploadSteelUsage', 'uploadScan', 'scImport', 'scImportTemplate', 'stUpload', 'srAgentSubmit'].includes(req && req.action)) return reply(fail('BAD_REQUEST', 'Bad request size.'), origin);
+    if (big && !['uploadStock', 'uploadStockItems', 'uploadSteelUsage', 'uploadScan', 'scImport', 'scImportTemplate', 'stUpload', 'srAgentSubmit', 'rtUpload'].includes(req && req.action)) return reply(fail('BAD_REQUEST', 'Bad request size.'), origin);
   } catch (_e) {
     return reply(fail('BAD_REQUEST', 'Request is not valid JSON.'), origin);
   }

@@ -417,6 +417,19 @@ var SOCore = (function () {
     return { ok: true, rows: clean, skipped: skipped };
   }
 
+  // ---- customer-supplied material: nothing to quote or buy ----
+  // Steel type (from STEEL USAGE), material code or material supplier saying CUSTOMER SUPPLIED / FURNISHED / PROVIDED.
+  var CUSTOMER_SUPPLIED_RE = /CUSTOMER[\s_-]*(SUPPLIED|FURNISHED|PROVIDED)/i;
+  /** d = values by field key (raw or display text). */
+  function isCustomerSupplied(d) {
+    d = d || {};
+    return ['steel_type', 'material_code', 'supplier'].some(function (k) { return CUSTOMER_SUPPLIED_RE.test(String(d[k] === undefined || d[k] === null ? '' : d[k])); });
+  }
+  // fields that only matter when CAMCO buys the material: never "missing" and counted as done in the SO release % for customer-supplied material
+  var CUSTOMER_SUPPLIED_NA = ['verify_qty_per_bar', 'qty_requested', 'req_mat_quote', 'mat_quote_request_date', 'need_followup', 'followups_required', 'followup_email_dates',
+    'quote_received', 'quote_receive_date', 'traveller_mat_price_piece', 'total_price_quote', 'update_mat_cost_traveller', 'update_mat_cost_date',
+    'quote_approve_date', 'po_receive_date', 'po_no_1', 'po_mention_bar_size', 'price_on_po', 'po_approve_date'];
+
   // ---- STEEL USAGE lookup check + upload ----
   var LOOKUP_KEYS = ['steel_type', 'router_bar_size', 'qty_per_bar'];
 
@@ -424,11 +437,13 @@ var SOCore = (function () {
   function lookupChecks(rec) {
     if (!normalizePart(rec.values.part_no)) return null;
     var out = {};
+    var cs = isCustomerSupplied(rec.display) || isCustomerSupplied(rec.values);
     LOOKUP_KEYS.forEach(function (k) {
       var raw = rec.display[k];
       var v = String(raw === undefined || raw === null ? '' : raw).trim();
       var label = BY_KEY[k].label;
-      if (v === '' || v === '-' || v.charAt(0) === '#') out[k] = { state: 'issue', reason: 'No ' + label + ' found in STEEL USAGE for this part' };
+      if (cs && k !== 'steel_type' && (v === '' || v === '-' || v.charAt(0) === '#' || /^x$/i.test(v) || (k === 'qty_per_bar' && parsePrice(v) === 0))) out[k] = { state: 'na', reason: 'Not needed: customer-supplied material' };
+      else if (v === '' || v === '-' || v.charAt(0) === '#') out[k] = { state: 'issue', reason: 'No ' + label + ' found in STEEL USAGE for this part' };
       else if (k === 'qty_per_bar' && parsePrice(v) === 0) out[k] = { state: 'issue', reason: label + ' is 0 in STEEL USAGE' };
       else out[k] = { state: 'ok' };
     });
@@ -572,6 +587,7 @@ var SOCore = (function () {
     parseEmailList: parseEmailList, roleFor: roleFor, checkTokenInfo: checkTokenInfo,
     normalizePart: normalizePart, parsePrice: parsePrice, buildStockIndex: buildStockIndex,
     priceCheck: priceCheck, validateStockUpload: validateStockUpload, validateStockItems: validateStockItems,
+    isCustomerSupplied: isCustomerSupplied, CUSTOMER_SUPPLIED_NA: CUSTOMER_SUPPLIED_NA,
     lookupChecks: lookupChecks, validateSteelUpload: validateSteelUpload, safeCellText: safeCellText,
     ROLES: ROLES, ROLE_RANK: ROLE_RANK, MAX_USERS: MAX_USERS, validateUser: validateUser, mergeUsers: mergeUsers,
     INTAKE_KEYS: INTAKE_KEYS, INTAKE_REQUIRED: INTAKE_REQUIRED, INTAKE_CHECK_REQUIRED: INTAKE_CHECK_REQUIRED, intakeInfo: intakeInfo, peopleList: peopleList, planCreate: planCreate, normSo: normSo,

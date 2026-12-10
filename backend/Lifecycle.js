@@ -46,15 +46,19 @@ var SOLife = (function () {
     // ---- facts from the record
     var req = num(d, 'req_ft'), avail = num(d, 'avail_ft');
     var stockOK = req !== null && req > 0 && avail !== null && avail >= req;
-    var quoteNeeded = txt(d, 'req_mat_quote').toUpperCase() !== 'NO' && !stockOK;
+    // customer-supplied material (steel type, material code or supplier says so): nothing to quote, buy or receive against a PO
+    var custSupplied = ['steel_type', 'material_code', 'supplier'].some(function (k) { return /CUSTOMER[\s_-]*(SUPPLIED|FURNISHED|PROVIDED)/i.test(txt(d, k)); });
+    var quoteNeeded = txt(d, 'req_mat_quote').toUpperCase() !== 'NO' && !stockOK && !custSupplied;
     var quoteRequested = has(d, 'mat_quote_request_date'), quoteReceived = has(d, 'quote_receive_date') || /^(y|stock)/i.test(txt(d, 'quote_received'));
     var soReq = date(d, 'so_req_date'), soNo = has(d, 'so_no');
     var poCreated = has(d, 'po_no_1') || has(d, 'po_receive_date'), poApproved = has(d, 'po_approve_date');
-    var poNeeded = !stockOK || poCreated || poApproved;
+    // a PO recorded anyway (number or approval) is still followed; a stray PO receive date alone is not, for customer-supplied material
+    var poNeeded = (!stockOK && !custSupplied) || (custSupplied ? has(d, 'po_no_1') : poCreated) || poApproved;
     var released = has(d, 'charllete_jay_release_date'), matReceived = has(d, 'mat_receive_date_stockroom');
     var docMissing = DOCS.filter(function (x) { return !yes(d, x[0]); }).map(function (x) { return x[1]; });
     var promised = date(d, 'po_due_date'), required = date(d, 'mat_required_date') || due;
     var supplier = txt(d, 'supplier');
+    var steelOK = has(d, 'steel_type') && has(d, 'router_bar_size') && has(d, 'qty_per_bar');
     // An acknowledgment date is evidence of the acknowledgment even when the status column was not filled in (an explicit DISCREPANCY still wins).
     var ackStatus = txt(d, 'ack_status').toUpperCase(), ackDone = ackStatus === 'RECEIVED' || (has(d, 'ack_date') && ackStatus !== 'DISCREPANCY');
 
@@ -96,10 +100,10 @@ var SOLife = (function () {
       why('warn', 'Marked closed without a close date or evidence');
     } else if (so === 'PENDING' && !progressed) {
       at(1, 'Awaiting Decision', 'Decide whether an SO is needed (Yes or No)', 'me', '', today);
-    } else if (!progressed && (!has(d, 'part_no') || !has(d, 'customer') || !has(d, 'so_qty') || !(has(d, 'steel_type') && has(d, 'router_bar_size') && has(d, 'qty_per_bar')))) {
+    } else if (!progressed && (!has(d, 'part_no') || !has(d, 'customer') || !has(d, 'so_qty') || !(custSupplied || steelOK))) {
       var miss = [];
       if (!has(d, 'part_no')) miss.push('part number'); if (!has(d, 'customer')) miss.push('customer'); if (!has(d, 'so_qty')) miss.push('SO quantity');
-      if (!(has(d, 'steel_type') && has(d, 'router_bar_size') && has(d, 'qty_per_bar'))) miss.push('steel data (STEEL USAGE)');
+      if (!(custSupplied || steelOK)) miss.push('steel data (STEEL USAGE)');
       at(2, 'In Progress', 'Confirm quantity and requirements: missing ' + miss.join(', '), 'me', '', today);
     } else if (preSO && quoteNeeded && !quoteRequested && !quoteReceived) {
       at(3, 'In Progress', 'Request the material quote' + (supplier ? ' from ' + supplier : ''), 'me', '', today);
@@ -171,7 +175,8 @@ var SOLife = (function () {
       if (released && poNeeded && !matReceived && !poApproved) why('warn', poCreated ? 'PO approval not recorded' : 'Material PO not recorded');
       if (released && poNeeded && poApproved && !ackDone) why('info', 'Supplier acknowledgment not recorded');
       if (progressed && !soNo) why('warn', 'SO number not recorded');
-      if (progressed && !(has(d, 'steel_type') && has(d, 'router_bar_size') && has(d, 'qty_per_bar'))) why('info', 'Steel data missing: material need cannot be calculated');
+      if (progressed && !custSupplied && !steelOK) why('info', 'Steel data missing: material need cannot be calculated');
+      if (custSupplied) why('info', 'Customer-supplied material: no quote or PO needed');
     }
 
     // ---- which report section it belongs to (each SO appears once, highest first)
@@ -201,7 +206,7 @@ var SOLife = (function () {
     return {
       stage: r.stage, stageKey: STAGES[r.stage - 1][0], stageLabel: STAGES[r.stage - 1][1], status: r.status, initial: r.initial, final: r.final,
       next: r.next, owner: r.owner, waitingOn: r.waitingOn, actionDate: nextActionDue, followup: r.followup ? iso(r.followup) : '', followupDue: !!followDue,
-      matStatus: r.matStatus, reasons: reasons, section: sec, closedOn: r.closedOn ? iso(r.closedOn) : '', steps: steps,
+      matStatus: r.matStatus, customerSupplied: custSupplied, reasons: reasons, section: sec, closedOn: r.closedOn ? iso(r.closedOn) : '', steps: steps,
       docs: { missing: docMissing, total: DOCS.length }, daysToDue: due ? diff(due, today) : null,
       rank: (hasCrit ? 0 : 1) * 100000 + (due ? Math.max(0, diff(due, today) + 5000) : 9000)
     };

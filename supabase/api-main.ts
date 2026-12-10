@@ -375,7 +375,9 @@ async function ltAction(req: any, role: string | null) {
 // Price Increase Tracking: price updates sent to Skye. Admin only, enforced here (the rows never leave the server for other roles).
 const PU_REPLIES = ['none', 'confirmed', 'disputed', 'declined'];
 async function puAction(req: any, email: string, role: string | null) {
-  if (role !== 'admin') return fail('FORBIDDEN', 'Only an admin can use Price Increase Tracking.');
+  // everyone signed in may read the list; only admins add, change or delete
+  if (!role) return fail('FORBIDDEN', 'You are not allowed to use this app.');
+  if (req.action !== 'puList' && role !== 'admin') return fail('FORBIDDEN', 'Only an admin can change Price Increase Tracking.');
   if (req.action === 'puList') {
     const r = await sb.from('price_updates').select('id,part_no,prev_price,new_price,orig_new_price,sent_by,sent_date,revised_date,effective_date,reply,reply_date,implemented,source_subject,source_date,notes,history').order('effective_date', { ascending: true, nullsFirst: true });
     if (r.error) return fail('SERVER_ERROR', r.error.message);
@@ -717,6 +719,32 @@ async function stAction(req: any, email: string, role: string | null) {
   return { ok: true };
 }
 
+// ---- Rich's Subcontract Tracker: a snapshot copied from subcontract-china.com by a signed-in editor (rtUpload); everyone reads it (rtGet)
+async function rtAction(req: any, email: string, role: string | null) {
+  if (!role) return fail('FORBIDDEN', 'You are not allowed to use this app.');
+  if (req.action === 'rtGet') {
+    const r = await sb.from('rich_snapshots').select('data,counts,data_at,uploaded_by,created_at').order('created_at', { ascending: false }).limit(1);
+    if (r.error) return fail('SERVER_ERROR', r.error.message);
+    if (!r.data || !r.data[0]) return { ok: true, empty: true, canCopy: role === 'admin' || role === 'editor' };
+    const x: any = r.data[0];
+    if (req.summary === true) return { ok: true, counts: x.counts || {}, dataAt: x.data_at, uploadedBy: x.uploaded_by, uploadedAt: x.created_at };
+    return { ok: true, snap: x.data, counts: x.counts || {}, dataAt: x.data_at, uploadedBy: x.uploaded_by, uploadedAt: x.created_at, canCopy: role === 'admin' || role === 'editor' };
+  }
+  if (req.action === 'rtUpload') {
+    if (role !== 'admin' && role !== 'editor') return fail('FORBIDDEN', 'You have read-only access.');
+    const c = Rich.clean(req.snapshot);
+    if (!c.ok) return fail('INVALID', c.error);
+    const ins = await sb.from('rich_snapshots').insert({ data: c.snap, counts: c.counts, data_at: c.snap.dataAt || c.snap.copiedAt, uploaded_by: email });
+    if (ins.error) return fail('SERVER_ERROR', ins.error.message);
+    // keep the last 30 copies
+    const old = await sb.from('rich_snapshots').select('id').order('created_at', { ascending: false }).range(30, 500);
+    if (!old.error && old.data && old.data.length) await sb.from('rich_snapshots').delete().in('id', old.data.map((o: any) => o.id));
+    await sb.from('app_audit').insert({ user_email: email, field: 'RICH TRACKER COPY', new_value: c.counts.pos + ' POs, ' + c.counts.containers + ' containers, ' + c.counts.parts + ' parts' });
+    return { ok: true, counts: c.counts };
+  }
+  return fail('BAD_REQUEST', 'Unknown action.');
+}
+
 // ---- status reminders: called by pg_cron every 15 minutes with a shared secret (no user session)
 const REMIND_TO = Deno.env.get('REMIND_TO') || 'sahamed@camcomfginc.com';
 const APP_URL = 'https://so.amanasystem.com';
@@ -1018,6 +1046,7 @@ async function handleRequest(req: any) {
   if (req.action === 'ltLookup') return await ltAction(req, role);
   if (typeof req.action === 'string' && req.action.startsWith('sr')) return await srAction(req, email, role);
   if (req.action === 'stGet' || req.action === 'stUpload') return await stAction(req, email, role);
+  if (req.action === 'rtGet' || req.action === 'rtUpload') return await rtAction(req, email, role);
   if (typeof req.action === 'string' && req.action.startsWith('pu')) return await puAction(req, email, role);
 
   const opts = await prefetch(req, email, role, users, cfg);
@@ -1068,7 +1097,7 @@ Deno.serve(async (request: Request) => {
     if (!body || body.length > 14_000_000) return reply(fail('BAD_REQUEST', 'Bad request size.'), origin);
     req = JSON.parse(body);
     const big = body.length > 100_000;
-    if (big && !['uploadStock', 'uploadStockItems', 'uploadSteelUsage', 'uploadScan', 'scImport', 'scImportTemplate', 'stUpload', 'srAgentSubmit'].includes(req && req.action)) return reply(fail('BAD_REQUEST', 'Bad request size.'), origin);
+    if (big && !['uploadStock', 'uploadStockItems', 'uploadSteelUsage', 'uploadScan', 'scImport', 'scImportTemplate', 'stUpload', 'srAgentSubmit', 'rtUpload'].includes(req && req.action)) return reply(fail('BAD_REQUEST', 'Bad request size.'), origin);
   } catch (_e) {
     return reply(fail('BAD_REQUEST', 'Request is not valid JSON.'), origin);
   }

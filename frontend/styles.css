@@ -803,3 +803,32 @@ button.mtile { cursor: pointer; } button.mtile:hover { border-color: var(--accen
 .asksteps { margin: 0 0 12px 18px; padding: 0; display: grid; gap: 6px; } .askex { margin: 0 0 8px 18px; padding: 0; display: grid; gap: 4px; }
 /* lists: text can be selected and copied; a stage table's Copy button sits at the end of its heading */
 .brow, .datatable tbody tr { user-select: text; } .bstage h3 .bcopy { margin-left: auto; }
+
+/* customer-supplied material: quote / PO stages not needed */
+.step.st-skip .sc { background: var(--surface, #fff); border-style: dashed; color: var(--muted); }
+.step.st-skip b, .step.st-skip small { color: var(--muted); }
+.pricehint.na { color: var(--muted); }
+.csnote { margin: 0 0 12px; padding: 10px 14px; border-radius: 8px; background: var(--accent-soft, #eef4ff); border: 1px solid var(--line, #d9e2f2); font-size: 13px; }
+
+/* ⓘ on calculated fields: shows the formula */
+.calcinfo { border: 0; background: none; padding: 0 2px; margin-left: 2px; cursor: pointer; color: var(--accent); font-size: 13px; line-height: 1; vertical-align: middle; }
+.calcinfo:hover, .calcinfo:focus-visible { color: var(--text, #111); outline: none; text-decoration: underline; }
+.calcformula { white-space: pre-line; line-height: 1.5; }
+.prow.calcresult { border-top: 1px solid var(--line, #ddd); margin-top: 8px; padding-top: 8px; }
+
+/* Rich's Tracker (copy of subcontract-china.com) */
+.rt-tools { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 10px; }
+.rt-q { flex: 1 1 280px; max-width: 420px; }
+.rt-chk { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.rt-wrap { padding: 0; overflow: auto; max-height: 70vh; }
+.rt-wrap > p { padding: 16px; margin: 0; }
+.rt-table td { font-size: 13px; padding: 7px 10px; } .rt-table th { padding: 8px 10px; }
+.rt-table tbody tr { cursor: default; }
+.rt-table td.num { text-align: right; white-space: nowrap; } .rt-table td.nowrap { white-space: nowrap; } .rt-table td.strong { font-weight: 600; }
+.rt-table td.rt-pos { max-width: 320px; }
+.rt-table tr.rt-sec td { background: var(--panel-2); font-weight: 700; font-size: 12px; letter-spacing: .04em; color: var(--muted); }
+.rt-table tr.rt-old td { color: var(--muted); }
+.rt-dots { display: inline-flex; gap: 2px; vertical-align: middle; } .rt-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); } .rt-dots i.on { background: var(--accent); }
+.rt-howto { margin-top: 12px; } .rt-howto summary { cursor: pointer; font-weight: 600; } .rt-howto ol { margin: 10px 0 0; padding-left: 20px; line-height: 1.9; }
+.rt-bm { cursor: grab; }
+.rt-table .badge { white-space: nowrap; }
