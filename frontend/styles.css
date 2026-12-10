@@ -187,7 +187,12 @@ legend { font-weight: 700; padding: 0 8px; font-size: 13px; }
 .scanitem { display: flex; gap: 8px; align-items: center; padding: 3px 0; flex-wrap: wrap; } .scanname { font-weight: 600; }
 
 /* ---- open SO form ---- */
-.newlayout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.newlayout { max-width: 820px; }
+.formactions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 14px 0 6px; } .newafter { margin: 4px 0 0; } .small { font-size: 12px; }
+.procsteps { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 0 0 14px; }
+.procsteps li { display: flex; align-items: center; gap: 6px; padding: 5px 10px 5px 6px; border: 1px solid var(--line-2); border-radius: 999px; background: var(--panel); font-size: 12px; color: var(--muted); }
+.procsteps li b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--line-2); color: var(--ink); font-size: 11px; }
+.procsteps li small { color: var(--muted); } .procsteps li.now { border-color: var(--accent, #2563eb); color: var(--ink); font-weight: 600; } .procsteps li.now b { background: var(--accent, #2563eb); color: #fff; }
 .tips ol { margin: 0; padding-left: 18px; display: grid; gap: 8px; color: var(--muted); } .tips b { color: var(--ink); }
 #new-banner:not(:empty), #detail-banner:not(:empty), #users-banner:not(:empty) { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; }
 .err, #new-banner.err, #detail-banner.err, #users-banner.err { }

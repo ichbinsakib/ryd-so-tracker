@@ -102,6 +102,7 @@
       const ok = $('dlg-ok'); ok.textContent = okLabel || 'OK'; ok.className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
       d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true });
       openModal(d);
+      if (!danger) ok.focus();   // Enter confirms; for delete-type questions Cancel keeps the focus
     });
   }
   function banner(id, kind, msg, node) { const b = $(id); b.className = kind; b.replaceChildren(node || msg || ''); }
@@ -697,9 +698,15 @@
       const waits = lims && timed.length ? lims.map((h) => [h, timed.filter((r) => hrs(r) > h).length]) : null;
       const waitNode = waits ? el('small', { class: 'mwait' + (waits.some((w) => w[1]) ? ' late' : ''), title: 'Open SOs that have been in this status longer than the time shown' },
         waits.map(([h, k]) => 'Waiting over ' + h + ' h: ' + k).join(' · ')) : '';
-      return el(closed ? 'div' : 'button', { class: 'mtile' + (state.chip === st ? ' on' : ''), type: closed ? undefined : 'button', title: note, onclick: closed ? undefined : () => { state.chip = state.chip === st ? 'all' : st; applyView(); } },
+      return el('button', { class: 'mtile' + (state.chip === st ? ' on' : ''), type: 'button', title: closed ? 'Show the closed SOs' : note, onclick: closed ? () => openClosed() : () => { state.chip = state.chip === st ? 'all' : st; applyView(); } },
         el('b', { text: n === null ? '—' : String(n) }), el('span', { text: label }), note ? el('small', { text: note }) : '', waitNode); };
     $('board').replaceChildren(el('div', { class: 'metrics' }, ...METRICS.map(tile)), el('div', { class: 'chips' }, scope('all', 'All open', allN), scope('mine', 'Needs my action', mineN)), filterNote, ...(sec.length ? sec : [el('p', { class: 'muted', text: 'No open SOs match.' })]));
+  }
+  // Closed SOs are not loaded by default: tick "closed", load them, and show them in the detailed list
+  async function openClosed() {
+    state.chip = '4.CLOSE'; state.stage = ''; state.mat = ''; setSimple(false);
+    if (!$('incl-closed').checked) { $('incl-closed').checked = true; await loadDashboard(); } else applyView();
+    buildChips();
   }
   function renderTable() {
     if (state.simple) { renderBoard(); const ls = $('list-status'); ls.className = 'statusline'; ls.textContent = ''; return; }
@@ -779,6 +786,8 @@
     const grid = (keys) => el('div', { class: 'grid' }, keys.filter((k) => state.intake.keys.includes(k)).map(newField));
     $('new-form').replaceChildren(el('fieldset', {}, el('legend', { text: 'Part check' }), grid(NEW_CHECK)),
       el('details', { class: 'newdetails card' }, el('summary', { text: 'Already have the SO? Add the SO details now (otherwise request the SO after the quote)' }), grid(NEW_SO)));
+    const steps = [['Open part check', 'part, customer, qty']].concat(TAB_DEFS.map((t) => [t[0], ''])).concat([['SO closed', '']]);
+    $('new-steps').replaceChildren(...steps.map(([t, sub], i) => el('li', { class: i === 0 ? 'now' : '' }, el('b', { text: String(i + 1) }), el('span', { text: t }), sub ? el('small', { text: sub }) : '')));
     banner('new-banner', '', ''); show('view-new');
     // opened from the IR or Raymond section: start with that customer (it can still be changed)
     const cust = $('nf-customer'); if (cust && state.seg !== 'OTHER') cust.value = state.seg;
@@ -849,7 +858,7 @@
     if (!(await confirmDialog('Open this SO?', table, 'Open SO'))) return;
     creating = true; $('new-submit').disabled = true; $('new-submit').textContent = 'Opening…'; banner('new-banner', '', '');
     const r = await api('createSO', { changes: ch });
-    creating = false; $('new-submit').disabled = false; $('new-submit').textContent = 'Open SO';
+    creating = false; $('new-submit').disabled = false; $('new-submit').textContent = 'Open part check';
     if (r.ok) { staleDash(); const chk = isCheck(r.record); toast(chk ? 'Part check opened.' : (norm(r.record.values.so_no) ? 'SO ' + norm(r.record.values.so_no) : 'SO') + ' opened.'); openRecord(r.record, 'ok', chk ? 'Part check opened. The material needed is on the left. Request the quote on the Material & quote tab, then click Request SO when it is in.' : 'SO opened and added to the sheet. Fill in the rest of the details as they arrive, then print it and upload the scan.'); return; }
     if (r.code === 'UNAUTHENTICATED') { banner('new-banner', 'err', r.error + ' Your form is still here — sign in again, then click Open SO.'); const h = el('span'); $('new-banner').append(' ', h); renderSignIn(h, (t) => { state.token = t; store('tok', t); banner('new-banner', 'ok', 'Signed in again. Click Open SO to continue.'); }); return; }
     if (r.code === 'INVALID') { banner('new-banner', 'err', r.error); showFieldErrors('nf-', r.fieldErrors); return; }
@@ -2955,6 +2964,12 @@
   $('admin-find').addEventListener('submit', (e) => { e.preventDefault(); findSO($('admin-find-input').value, $('list-status')); });
   $('new-back').onclick = async () => { if (!(await leaveGuard())) return; goHome(); };
   $('new-submit').onclick = submitNew;
+  // Enter in a field opens it (Ctrl+Enter in the notes box); no need to reach for the mouse
+  $('new-form').addEventListener('keydown', (e) => { if (e.key !== 'Enter' || e.isComposing) return; const t = e.target;
+    if (t.tagName === 'TEXTAREA' ? (e.ctrlKey || e.metaKey) : (t.tagName === 'INPUT' || t.tagName === 'SELECT')) { e.preventDefault(); submitNew(); } });
+  $('new-form').addEventListener('submit', (e) => { e.preventDefault(); submitNew(); });
+  // Ctrl+S saves the open SO
+  document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !$('view-detail').hidden && !$('btn-save').disabled) { e.preventDefault(); $('btn-save').click(); } });
   $('q').addEventListener('input', () => { clearTimeout(applyView.t); applyView.t = setTimeout(applyView, 150); });
   $('sort').addEventListener('change', (e) => { state.sort = e.target.value; applyView(); });
   const simplePref = true; // every user opens the same simple view; the toggle is per visit, never remembered
