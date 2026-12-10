@@ -102,3 +102,14 @@ test('hard rule: an SO cannot become ANR or OPEN without an SO number', () => {
   assert.equal(plan({ status: '3.OPEN', so_no: '55' }, { so_no: '' }).ok, false, 'the SO number cannot be removed from an OPEN SO');
   assert.equal(plan({ status: '1. ANALYSIS', so_no: '' }, { status: '2.RFS' }).ok, true, 'other statuses do not need an SO number');
 });
+
+test('SO REQUIRED? = NO closes the record (status 4.CLOSE) unless the same save sets the status', () => {
+  const cur = (v) => ({ version: 'v', values: v, formulaLocked: [] });
+  const plan = (v, ch) => Core.planUpdate(cur(v), 'v', ch);
+  const st = (p) => (p.writes.find((w) => w.key === 'status') || {}).value;
+  assert.equal(st(plan({ status: '1. ANALYSIS', so_required: '' }, { so_required: 'NO', so_required_note: 'covered by stock' })), '4.CLOSE');
+  assert.equal(st(plan({ status: '1. ANALYSIS', so_required: '' }, { so_required: 'NO', status: '5.HOLD' })), '5.HOLD', 'an explicit status wins');
+  assert.equal(st(plan({ status: '4.CLOSE', so_required: '' }, { so_required: 'NO' })), undefined, 'already closed: nothing extra');
+  assert.equal(st(plan({ status: '1. ANALYSIS', so_required: '' }, { so_required: 'PENDING' })), undefined, 'PENDING does not close');
+  assert.equal(st(plan({ status: '2.RFS', so_required: 'NO' }, { notes: 'x' })), undefined, 'only when NO is newly set');
+});

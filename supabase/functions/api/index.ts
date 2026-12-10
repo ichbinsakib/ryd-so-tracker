@@ -275,6 +275,11 @@ var SOCore = (function () {
       if (sameValue(r.value, current.values[k])) return; // unchanged: leave the cell (and legacy text) alone
       writes.push({ key: k, field: f, value: r.value, old: current.values[k] });
     });
+    // SO REQUIRED? set to NO closes the record (status 4.CLOSE), unless this same save sets the status itself.
+    var noNow = writes.some(function (w) { return w.key === 'so_required' && String(w.value || '').trim().toUpperCase() === 'NO'; });
+    if (noNow && !errors.so_required && keys.indexOf('status') < 0 && String(current.values.status || '').trim() !== '4.CLOSE' && current.formulaLocked.indexOf('status') < 0) {
+      writes.push({ key: 'status', field: BY_KEY.status, value: '4.CLOSE', old: current.values.status });
+    }
     // Hard rule: an SO cannot be ANR or OPEN until it has an SO number.
     var after = {}; writes.forEach(function (w) { after[w.key] = w.value; });
     var soAfter = after.so_no !== undefined ? after.so_no : current.values.so_no;

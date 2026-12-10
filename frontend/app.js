@@ -917,7 +917,7 @@
     let note = '';
     if (!needed) {
       const ta = el('textarea', { rows: 3, 'aria-label': 'Why no SO is needed', placeholder: 'Why is no SO needed? (for example: covered by stock, customer cancelled)' });
-      if (!(await confirmDialog('SO not required', el('div', {}, el('p', { text: 'The part will be marked Cancelled / Not Required and leave your action list.' }), ta), 'Mark not required'))) return;
+      if (!(await confirmDialog('SO not required', el('div', {}, el('p', { text: 'The part will be marked Cancelled / Not Required, its status set to 4.CLOSE, and it leaves your action list.' }), ta), 'Mark not required'))) return;
       note = ta.value.trim(); if (!note) { toast('Enter the reason.', true); return; }
     }
     const ok = await quickUpdate(rec, needed ? { so_required: 'YES' } : { so_required: 'NO', so_required_note: note }, needed ? 'Marked: SO needed.' : 'Marked: not required.');
@@ -1321,6 +1321,11 @@
     return 'mailto:?subject=' + encodeURIComponent('Material quote request - ' + (cust ? cust + ' - ' : '') + 'Part ' + (part || '—') + ' - ' + code) + '&body=' + encodeURIComponent(lines.join('\n'));
   }
   function onEdit(e) {
+    // SO REQUIRED? = NO closes the record: show the status change before saving (the server applies the same rule)
+    if (e.target.dataset.key === 'so_required' && e.target.value === 'NO' && $('fld-status') && $('fld-status').value !== '4.CLOSE') {
+      const st = $('fld-status'); st.value = '4.CLOSE'; st.dispatchEvent(new Event('change', { bubbles: true })); st.dispatchEvent(new Event('input', { bubbles: true }));
+      toast('Status set to 4.CLOSE because no SO is required.');
+    }
     if (e.target.dataset.key === 'bar_type' || e.target.dataset.key === 'material_code') liveLbs();
     if (['total_price_quote', 'traveller_mat_price_piece', 'so_qty'].includes(e.target.dataset.key)) liveQuote();
     if (['appr_date', 'so_req_date'].includes(e.target.dataset.key)) liveGap();
