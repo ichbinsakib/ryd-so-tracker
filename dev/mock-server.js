@@ -58,6 +58,7 @@ function puMock(rq) {
 const Rich = require('../backend/Rich.js');
 let richSnap = null;
 function rtMock(rq) {
+  if (rq.idToken !== 'tok-admin') return { ok: false, code: 'FORBIDDEN', error: 'Only an admin can see or copy Rich\'s tracker.' };
   if (rq.action === 'rtUpload') { const c = Rich.clean(rq.snapshot); if (!c.ok) return { ok: false, code: 'INVALID', error: c.error }; richSnap = { snap: c.snap, counts: c.counts, dataAt: c.snap.dataAt, uploadedBy: 'admin@example.com', uploadedAt: new Date().toISOString() }; return { ok: true, counts: c.counts }; }
   if (!richSnap) return { ok: true, empty: true, canCopy: true };
   return Object.assign({ ok: true, canCopy: true }, richSnap);
@@ -65,6 +66,7 @@ function rtMock(rq) {
 // SO Tracker stub: a tiny self-contained page (scripts allowed in the sandbox; same-origin access is not).
 function stMock(rq) {
   if (rq.action === 'stUpload') return { ok: false, code: 'FORBIDDEN', error: 'This account may not upload the SO Tracker.' };
+  if (rq.idToken !== 'tok-admin') return { ok: false, code: 'FORBIDDEN', error: 'Only an admin can see the SO Tracker.' };
   if (rq.summary === true) return { ok: true, run_at: '11/11/2026 7:00 AM', uploaded_at: new Date().toISOString(), counts: { 'OPEN SO': 12, 'URGENT REVIEW REQUIRED': 13, 'MONITOR': 52, 'DO NOT OPEN SO': 247 }, parts: 324 };
   const html = '<!doctype html><html><head><meta charset="utf-8"><title>SO Tracker</title><style>body{font:14px system-ui;margin:16px}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px}</style></head><body>'
     + '<h2>SO Tracker (mock)</h2><p id="t"></p><table><tr><th>Part</th><th>Decision</th><th>Qty</th></tr><tr><td>1017785</td><td>OPEN SO</td><td>1190</td></tr><tr><td>1313323</td><td>URGENT REVIEW REQUIRED</td><td>216</td></tr></table>'

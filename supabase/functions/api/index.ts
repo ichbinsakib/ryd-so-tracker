@@ -3483,6 +3483,7 @@ async function gunzipB64(b64: unknown, max: number): Promise<string> {
 async function stAction(req: any, email: string, role: string | null) {
   if (!role) return fail('FORBIDDEN', 'You are not allowed to use this app.');
   if (req.action === 'stGet') {
+    if (role !== 'admin') return fail('FORBIDDEN', 'Only an admin can see the SO Tracker.');
     const notYet = 'The SO Tracker has not been uploaded yet. It is published by the planner\'s PC every day at 7:00 AM.';
     const run = await sb.from('so_tracker_runs').select('run_at,counts,parts,created_at').order('created_at', { ascending: false }).limit(1);
     const r: any = !run.error && run.data && run.data[0] ? run.data[0] : {};
@@ -3523,6 +3524,7 @@ async function stAction(req: any, email: string, role: string | null) {
 // ---- Rich's Subcontract Tracker: a snapshot copied from subcontract-china.com by a signed-in editor (rtUpload); everyone reads it (rtGet)
 async function rtAction(req: any, email: string, role: string | null) {
   if (!role) return fail('FORBIDDEN', 'You are not allowed to use this app.');
+  if (role !== 'admin') return fail('FORBIDDEN', 'Only an admin can see or copy Rich\'s tracker.');
   if (req.action === 'rtGet') {
     const r = await sb.from('rich_snapshots').select('data,counts,data_at,uploaded_by,created_at').order('created_at', { ascending: false }).limit(1);
     if (r.error) return fail('SERVER_ERROR', r.error.message);

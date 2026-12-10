@@ -237,7 +237,8 @@
     const admin = isAdmin();
     $('dash-title').textContent = 'Inhouse';
     $('dash-sub').textContent = 'Progress of every sales order that is not closed.';
-    $('fresh-cards').hidden = state.role === 'viewer'; $('admin-users').hidden = !admin; $('nav-price').hidden = false; $('nav-soreview').hidden = !admin; $('admin-new').hidden = state.role === 'viewer';
+    $('fresh-cards').hidden = state.role === 'viewer'; $('admin-users').hidden = !admin; $('nav-price').hidden = false; $('nav-soreview').hidden = true;   // removed from the menu
+    $('nav-sotracker').hidden = !admin; $('nav-rich').hidden = !admin;   // SO Tracker and Rich's Tracker: admins only $('admin-new').hidden = state.role === 'viewer';
   }
   function goHome() {
     state.dirty = false; state.current = null; updateSaveBar();
@@ -290,7 +291,7 @@
     state.dashAll = inh.ok ? inh : null; if (inh.ok && !reuse) state.dashAt = Date.now();
     st.className = 'statusline' + (bad ? ' err' : ''); st.textContent = bad ? bad.error + ' (some data unavailable)' : '';
     renderDash(state.dashAll, sc.ok ? sc : null);
-    if (fresh || !state.stSumAt || Date.now() - state.stSumAt > 5 * 60000) loadStSummary();
+    if (isAdmin() && (fresh || !state.stSumAt || Date.now() - state.stSumAt > 5 * 60000)) loadStSummary();
   }
   const REPORT_CAP = 8;
   const SECTIONS = [['A', 'Immediate actions', 'Needs you now', 'warn'], ['B', 'Blocked shop orders', 'Waiting on someone else', 'info'], ['C', 'Material and production risks', 'Late or at-risk material', 'bad'],
@@ -390,7 +391,7 @@
       kpi(mine.length ? 'warn' : 'ok', mine.length, 'Need you', 'Inhouse ' + mine.filter((a) => a.kind === 'Inhouse').length + ' · Subcontractor ' + mine.filter((a) => a.kind !== 'Inhouse').length, jump('dash2-actions')),
       kpi(lateIn + lateSc ? 'bad' : 'ok', lateIn + lateSc, 'Overdue', 'SOs ' + lateIn + ' · subcontract ' + lateSc, jump('dash2-actions')),
       kpi('info', soonIn + soonSc, 'Due or arriving · 14 days', 'SOs ' + soonIn + ' · subcontract ' + soonSc, jump('dash2-coming')),
-      kpi(stc && stc['OPEN SO'] ? 'warn' : 'ok', stc ? (stc['OPEN SO'] || 0) : '—', 'SO Tracker: open SO now', stc ? 'Urgent review ' + (stc['URGENT REVIEW REQUIRED'] || 0) + ' · ' + (st.parts || 0) + ' parts checked' : (st === null ? 'not available' : 'loading…'), openSoTracker,
+      !isAdmin() ? '' : kpi(stc && stc['OPEN SO'] ? 'warn' : 'ok', stc ? (stc['OPEN SO'] || 0) : '—', 'SO Tracker: open SO now', stc ? 'Urgent review ' + (stc['URGENT REVIEW REQUIRED'] || 0) + ' · ' + (st.parts || 0) + ' parts checked' : (st === null ? 'not available' : 'loading…'), openSoTracker,
         st && st.run_at ? el('small', { class: 'kpit', text: 'Planner run ' + st.run_at }) : ''));
     // 1b) how many open SOs sit in Analysis / ANR / RFS, per customer section, and for how long
     const ageH = (r) => (r.statusSince && !isNaN(Date.parse(r.statusSince)) ? (Date.now() - Date.parse(r.statusSince)) / 3600000 : null);
@@ -2604,7 +2605,7 @@
   // SO Tracker: a self-contained HTML report uploaded by the planner's PC. It runs in a sandboxed frame without
   // allow-same-origin, so it cannot read this page, the session token or storage.
   async function openSoTracker() {
-    if (!state.token || !state.role) return;
+    if (!state.token || !state.role || !isAdmin()) return;
     if (!(await leaveGuard())) return;
     show('view-sotracker');
     const box = $('st-body'), sub = $('st-sub');
@@ -2644,7 +2645,7 @@
     const answer = (ok, error) => { try { p.source && p.source.postMessage({ type: 'rich-import-result', ok, error: error || '' }, p.origin); } catch (e) { /* Rich's tab was closed */ } };
     if (!state.token || !state.role) { $('login-msg').textContent = 'Sign in to save the copy of Rich’s tracker.'; return; }   // start() calls us again after sign-in
     RT.pending = null; RT.lastCopy = p.key;
-    if (state.role !== 'admin' && state.role !== 'editor') { answer(false, 'your account has read-only access'); toast('Only editors and admins can copy Rich’s tracker.', true); return; }
+    if (!isAdmin()) { answer(false, 'only an admin can copy it'); toast('Only an admin can copy Rich’s tracker.', true); return; }
     toast('Saving the copy of Rich’s tracker…');
     const r = await api('rtUpload', { snapshot: p.snap });
     answer(!!r.ok, r.error);
@@ -2654,7 +2655,7 @@
   }
 
   async function openRich() {
-    if (!state.token || !state.role) return;
+    if (!state.token || !state.role || !isAdmin()) return;
     if (!(await leaveGuard())) return;
     show('view-rich');
     if (!RT.data) {
