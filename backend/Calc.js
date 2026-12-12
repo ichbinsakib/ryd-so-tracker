@@ -31,7 +31,7 @@ var SOCalc = (function () {
     var d = isoToSerial(s);
     if (!isNaN(d)) return d;
     var c = s.replace(/[$,\s]/g, '');
-    return /^-?\d+(\.\d+)?$/.test(c) ? parseFloat(c) : NaN;
+    return /^-?(\d+(\.\d*)?|\.\d+)$/.test(c) ? parseFloat(c) : NaN;
   }
 
   function round(n, dp) { var f = Math.pow(10, dp); return Math.round(n * f) / f; }
@@ -54,14 +54,23 @@ var SOCalc = (function () {
     return isNaN(n) ? null : n;
   }
 
-  function counta(d, from, to, na) {
-    var typed = 0, calc = 0;
+  // invoice columns: no longer shown on the SO page, so nobody can fill them; they are left out of the material %
+  var retired = null;
+  function RETIRED_KEYS() {
+    if (retired) return retired;
+    var a = Core.BY_KEY.invoice_received_finance.index, b = Core.BY_KEY.diff_updated_po_invoice.index;
+    retired = Core.FIELDS.filter(function (f) { return f.index >= a && f.index <= b && !f.calc; }).map(function (f) { return f.key; });
+    return retired;
+  }
+  function counta(d, from, to, na, skip) {
+    var typed = 0, calc = 0, left = 0;
     Core.FIELDS.forEach(function (f) {
       if (f.index < from || f.index > to) return;
+      if (skip && skip.indexOf(f.key) >= 0) { left++; return; }   // retired columns are not part of the bar at all
       // formula cells count as non-empty, as COUNTA does; fields that do not apply (na) count as done
       if (f.calc) calc++; else if (!blank(d[f.key]) || (na && na.indexOf(f.key) >= 0)) typed++;
     });
-    return { n: typed + calc, cols: to - from + 1 };
+    return { n: typed + calc, cols: to - from + 1 - left };
   }
 
   function rowCalc(d, ctx) {
@@ -76,7 +85,7 @@ var SOCalc = (function () {
 
     function bar(from, to) {
       if (blank(d.part_no)) return text('');
-      var c = counta(d, from, to, custSupplied ? Core.CUSTOMER_SUPPLIED_NA : null);
+      var c = counta(d, from, to, custSupplied ? Core.CUSTOMER_SUPPLIED_NA : null, RETIRED_KEYS());
       return text(c.n === 0 ? '0%' : fmtPct(c.n / c.cols));
     }
     out.so_release_status_bar = function () { return bar(K.part_no.index, K.update_date.index); };       // G..BI
@@ -106,9 +115,9 @@ var SOCalc = (function () {
       if (custSupplied) return text('-');   // nothing to buy, so no weight to order
       var bt = String(d.bar_type === undefined || d.bar_type === null ? '' : d.bar_type), ft = out.req_ft();
       function dia() {
-        var m = String(d.material_code === undefined || d.material_code === null ? '' : d.material_code), i = m.indexOf(' ');
-        if (i < 1) return NaN;
-        return num(m.slice(0, i));
+        var m = String(d.material_code === undefined || d.material_code === null ? '' : d.material_code).trim(), x = m.match(/^[^\s"]+/);
+        if (!x) return NaN;
+        return num(x[0]);
       }
       var inches = typeof ft.value === 'number' ? ft.value * 12 : NaN, x;
       if (bt === 'RD' || bt === 'RD-AL') {

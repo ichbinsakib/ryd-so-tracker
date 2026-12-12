@@ -87,7 +87,7 @@ var SOMcp = (function () {
       if (a.status && str(r.status) !== a.status) return false;
       if (a.customer && segOf(r.customer) !== segOf(a.customer)) return false;
       if (a.stage && up(r.stage).indexOf(up(a.stage)) < 0) return false;
-      if (a.overdue_only && !(r.lc && r.lc.daysToDue !== null && r.lc.daysToDue < 0 && OPEN(r))) return false;
+      if (a.overdue_only && !(r.lc && r.lc.final === 'Overdue' && OPEN(r))) return false;
       if (a.waiting_in_status_over_hours !== undefined) { var h = hours(r.statusSince, now); if (h === null || h <= Number(a.waiting_in_status_over_hours)) return false; }
       if (q && [r.so_no, r.part_no, r.customer, r.steelType].map(up).join(' | ').indexOf(q) < 0) return false;
       return true;
@@ -129,7 +129,7 @@ var SOMcp = (function () {
       pieces: rows.reduce(function (t, r) { return t + (parseFloat(str(r.qty).replace(/,/g, '')) || 0); }, 0),
       by_status: by(function (r) { return str(r.status); }), by_stage: by(function (r) { return r.stage; }), by_customer: by(function (r) { return segOf(r.customer); }),
       waiting_in_status: waiting,
-      overdue: rows.filter(function (r) { return lc(r).daysToDue !== null && lc(r).daysToDue !== undefined && lc(r).daysToDue < 0; }).length,
+      overdue: rows.filter(function (r) { return lc(r).final === 'Overdue'; }).length,
       due_within_14_days: rows.filter(function (r) { var d = lc(r).daysToDue; return d !== null && d !== undefined && d >= 0 && d <= 14; }).length,
       material_late: rows.filter(function (r) { return lc(r).matStatus === 'Late'; }).length, material_at_risk: rows.filter(function (r) { return lc(r).matStatus === 'At Risk'; }).length,
       action_by_camco_team: rows.filter(function (r) { return lc(r).owner === 'me'; }).length,

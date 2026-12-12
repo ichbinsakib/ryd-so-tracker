@@ -185,7 +185,8 @@ var SOCore = (function () {
       case 'number':
       case 'currency':
         var cleaned = String(v).replace(/[$,\s]/g, '');
-        if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return { ok: false, error: field.label + ' must be a number.' };
+        if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(cleaned)) return { ok: false, error: field.label + ' must be a number.' };
+        if (field.key === 'so_qty' && !(parseFloat(cleaned) > 0)) return { ok: false, error: field.label + ' must be more than 0.' };
         return { ok: true, value: parseFloat(cleaned) };
       case 'date':
         if (!validIsoDate(String(v))) return { ok: false, error: field.label + ' must be a valid date (YYYY-MM-DD).' };
@@ -273,6 +274,11 @@ var SOCore = (function () {
       writes.push({ key: k, field: f, value: r.value, old: current.values[k] });
     });
     // SO REQUIRED? set to NO closes the record (status 4.CLOSE), unless this same save sets the status itself.
+    // SO REQUIRED? back from NO (it had closed the record, no close date): reopen it unless the same save sets the status
+    var yesAgain = writes.some(function (w) { return w.key === 'so_required' && String(w.value || '').trim().toUpperCase() !== 'NO'; })
+      && String(current.values.so_required || '').trim().toUpperCase() === 'NO' && String(current.values.status || '').trim() === '4.CLOSE'
+      && !String(current.values.so_close_date || '').trim() && keys.indexOf('status') < 0 && current.formulaLocked.indexOf('status') < 0;
+    if (yesAgain) writes.push({ key: 'status', field: BY_KEY.status, value: String(current.values.so_no || '').trim() ? '3.OPEN' : '1. ANALYSIS', old: current.values.status });
     var noNow = writes.some(function (w) { return w.key === 'so_required' && String(w.value || '').trim().toUpperCase() === 'NO'; });
     if (noNow && !errors.so_required && keys.indexOf('status') < 0 && String(current.values.status || '').trim() !== '4.CLOSE' && current.formulaLocked.indexOf('status') < 0) {
       writes.push({ key: 'status', field: BY_KEY.status, value: '4.CLOSE', old: current.values.status });
@@ -357,7 +363,7 @@ var SOCore = (function () {
   function parsePrice(v) {
     if (typeof v === 'number') return isFinite(v) ? v : null;
     var s = String(v === undefined || v === null ? '' : v).replace(/[$,\s]/g, '');
-    if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+    if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
     return parseFloat(s);
   }
 

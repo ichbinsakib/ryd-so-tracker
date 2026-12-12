@@ -13,9 +13,9 @@ test('calc: status bars count typed cells plus formula cells like COUNTA does', 
   const one = Calc.calcOne('so_release_status_bar', D({ part_no: 'P1' }), ctx({}, {}));
   assert.equal(one.display, '27%');
   assert.equal(Calc.calcOne('so_release_status_bar', D({}), ctx({}, {})).display, '', 'blank part -> blank');
-  // material bar: 2 formula cells of 11 even with nothing typed
-  assert.equal(Calc.calcOne('mat_status_bar', D({ part_no: 'P1' }), ctx({}, {})).display, '18%');
-  assert.equal(Calc.calcOne('mat_status_bar', D({ part_no: 'P1', po_due_date: '2026-11-01', invoice_no: 'I1' }), ctx({}, {})).display, '36%');
+  // material bar: 2 formula cells of 5 even with nothing typed (the 6 retired invoice columns are left out)
+  assert.equal(Calc.calcOne('mat_status_bar', D({ part_no: 'P1' }), ctx({}, {})).display, '40%');
+  assert.equal(Calc.calcOne('mat_status_bar', D({ part_no: 'P1', po_due_date: '2026-11-01', invoice_no: 'I1' }), ctx({}, {})).display, '60%');   // invoice_no is retired: PO due date + 2 formula cells of 5
 });
 
 test('calc: lookups, bars, feet and pounds', () => {
@@ -79,7 +79,7 @@ test('service on the database adapter: dashboard, get, update', () => {
   assert.equal(d.ok, true);
   assert.deepEqual(d.rows.map((r) => r.so_no), ['100'], 'closed hidden');
   assert.equal(d.rows[0].soBar, 33);   // part, qty, due, SO# typed (4) + 14 formula cells = 18 of 55
-  assert.equal(d.rows[0].matBar, 18);
+  assert.equal(d.rows[0].matBar, 40);
   assert.equal(d.stock.count, 1);
 
   const g = call(p, { action: 'get', id: 'id-1' });

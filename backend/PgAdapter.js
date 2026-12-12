@@ -121,7 +121,7 @@ var SOPg = (function () {
         var row = findRow(rowNumber);
         if (!row) return;
         rows.splice(rows.indexOf(row), 1);
-        ops.push({ type: 'delete', id: row.id });
+        ops.push({ type: 'delete', id: row.id, expect: row.pending ? null : row.updatedAt });   // refused if someone changed it since it was read
       },
 
       audit: function (e) {

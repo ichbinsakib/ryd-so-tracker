@@ -22,7 +22,7 @@ var SOLife = (function () {
   function txt(d, k) { var v = d[k]; return v === undefined || v === null ? '' : String(v).trim(); }
   function has(d, k) { var t = txt(d, k); return t !== '' && t !== '-'; }
   function yes(d, k) { return /^(y|yes|true)/i.test(txt(d, k)); }
-  function num(d, k) { var t = txt(d, k).replace(/[$,\s]/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? parseFloat(t) : null; }
+  function num(d, k) { var t = txt(d, k).replace(/[$,\s]/g, ''); return /^-?(\d+(\.\d*)?|\.\d+)$/.test(t) ? parseFloat(t) : null; }
   function mk(y, m, day) { var t = new Date(y, m, day); return t.getFullYear() === y && t.getMonth() === m && t.getDate() === day ? t : null; }
   function parse(s) {
     s = String(s === undefined || s === null ? '' : s).trim(); var m;
@@ -51,7 +51,7 @@ var SOLife = (function () {
     var custSupplied = ['steel_type', 'material_code', 'supplier'].some(function (k) { return /CUSTOMER[\s_-]*(SUPPLIED|FURNISHED|PROVIDED)/i.test(txt(d, k)); });
     var quoteNeeded = txt(d, 'req_mat_quote').toUpperCase() !== 'NO' && !stockOK && !custSupplied;
     var quoteRequested = has(d, 'mat_quote_request_date'), quoteReceived = has(d, 'quote_receive_date') || /^(y|stock)/i.test(txt(d, 'quote_received'));
-    var soReq = date(d, 'so_req_date'), soNo = has(d, 'so_no');
+    var soNo = has(d, 'so_no'), soReq = date(d, 'so_req_date') || (/RFS/.test(txt(d, 'status').toUpperCase()) ? today : null);   // 2.RFS = the SO was requested
     var poCreated = has(d, 'po_no_1') || has(d, 'po_receive_date'), poApproved = has(d, 'po_approve_date');
     // a PO recorded anyway (number or approval) is still followed; a stray PO receive date alone is not, for customer-supplied material
     var poNeeded = (!stockOK && !custSupplied) || (custSupplied ? has(d, 'po_no_1') : poCreated) || poApproved;
@@ -78,7 +78,7 @@ var SOLife = (function () {
     if (poNeeded && (poApproved || matReceived)) {
       if (matReceived) {
         var rc = date(d, 'mat_receive_date_stockroom');
-        r.matStatus = rc && required && diff(rc, required) > 0 ? 'Late' : 'On Time';
+        r.matStatus = rc && required && diff(rc, required) > 0 ? 'Received Late' : 'On Time';
       } else if (!promised) r.matStatus = 'Unknown';
       else if (diff(today, promised) > 0) r.matStatus = 'Late';
       else if (required && diff(promised, required) > 0) r.matStatus = 'At Risk';
@@ -101,7 +101,7 @@ var SOLife = (function () {
       why('warn', 'Marked closed without a close date or evidence');
     } else if (so === 'PENDING' && !progressed) {
       at(1, 'Awaiting Decision', 'Decide whether an SO is needed (Yes or No)', 'me', '', today);
-    } else if (!progressed && (!has(d, 'part_no') || !has(d, 'customer') || !has(d, 'so_qty') || !(custSupplied || steelOK))) {
+    } else if (preSO && (!has(d, 'part_no') || !has(d, 'customer') || !has(d, 'so_qty') || !(custSupplied || steelOK))) {
       var miss = [];
       if (!has(d, 'part_no')) miss.push('part number'); if (!has(d, 'customer')) miss.push('customer'); if (!has(d, 'so_qty')) miss.push('SO quantity');
       if (!(custSupplied || steelOK)) miss.push('steel data (STEEL USAGE)');
@@ -172,6 +172,7 @@ var SOLife = (function () {
       if (r.matStatus === 'Late') why('crit', 'Material is late' + (promised ? ' (promised ' + iso(promised) + ')' : ''));
       else if (r.matStatus === 'At Risk') why('warn', 'Material delivery at risk' + (promised && required && diff(promised, required) > 0 ? ': promised ' + plural(diff(promised, required), 'day') + ' after it is needed' : ''));
       else if (r.matStatus === 'Unknown' && r.stage >= 8) why('warn', 'No promised material delivery date');
+      else if (r.matStatus === 'Received Late') why('info', 'Material arrived after it was needed' + (required ? ' (' + iso(required) + ')' : ''));
       if (r.followup && diff(r.followup, today) <= 0) why(diff(r.followup, today) < 0 ? 'warn' : 'info', 'Follow-up ' + (diff(r.followup, today) < 0 ? 'overdue by ' + plural(-diff(r.followup, today), 'day') : 'due today'));
       if (released && poNeeded && !matReceived && !poApproved) why('warn', poCreated ? 'PO approval not recorded' : 'Material PO not recorded');
       if (released && poNeeded && poApproved && !ackDone) why('info', 'Supplier acknowledgment not recorded');

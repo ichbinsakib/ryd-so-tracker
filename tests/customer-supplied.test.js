@@ -20,7 +20,7 @@ test('customer-supplied material is recognised from steel type, material code or
 test('customer-supplied: no quote, PO or steel data needed; goes straight to the SO request', () => {
   const r = L.describe(cs, T);
   assert.equal(r.customerSupplied, true);
-  assert.equal(r.stage, 5, 'skips quote request and analysis: ' + r.next);
+  assert.equal(r.stage, 6, 'skips quote request and analysis; 2.RFS means the SO was requested: ' + r.next);
   ['quoteReq', 'quoteAnalysis', 'po', 'ack', 'material'].forEach((k) => assert.equal(r.steps.find((s) => s.key === k).state, 'skip', k));
   assert.ok(r.reasons.some((x) => /Customer-supplied/.test(x.text)));
   // with an SO number and documents: release, then monitoring — never waits for a PO or material

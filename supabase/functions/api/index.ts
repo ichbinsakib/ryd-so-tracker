@@ -188,7 +188,8 @@ var SOCore = (function () {
       case 'number':
       case 'currency':
         var cleaned = String(v).replace(/[$,\s]/g, '');
-        if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return { ok: false, error: field.label + ' must be a number.' };
+        if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(cleaned)) return { ok: false, error: field.label + ' must be a number.' };
+        if (field.key === 'so_qty' && !(parseFloat(cleaned) > 0)) return { ok: false, error: field.label + ' must be more than 0.' };
         return { ok: true, value: parseFloat(cleaned) };
       case 'date':
         if (!validIsoDate(String(v))) return { ok: false, error: field.label + ' must be a valid date (YYYY-MM-DD).' };
@@ -276,6 +277,11 @@ var SOCore = (function () {
       writes.push({ key: k, field: f, value: r.value, old: current.values[k] });
     });
     // SO REQUIRED? set to NO closes the record (status 4.CLOSE), unless this same save sets the status itself.
+    // SO REQUIRED? back from NO (it had closed the record, no close date): reopen it unless the same save sets the status
+    var yesAgain = writes.some(function (w) { return w.key === 'so_required' && String(w.value || '').trim().toUpperCase() !== 'NO'; })
+      && String(current.values.so_required || '').trim().toUpperCase() === 'NO' && String(current.values.status || '').trim() === '4.CLOSE'
+      && !String(current.values.so_close_date || '').trim() && keys.indexOf('status') < 0 && current.formulaLocked.indexOf('status') < 0;
+    if (yesAgain) writes.push({ key: 'status', field: BY_KEY.status, value: String(current.values.so_no || '').trim() ? '3.OPEN' : '1. ANALYSIS', old: current.values.status });
     var noNow = writes.some(function (w) { return w.key === 'so_required' && String(w.value || '').trim().toUpperCase() === 'NO'; });
     if (noNow && !errors.so_required && keys.indexOf('status') < 0 && String(current.values.status || '').trim() !== '4.CLOSE' && current.formulaLocked.indexOf('status') < 0) {
       writes.push({ key: 'status', field: BY_KEY.status, value: '4.CLOSE', old: current.values.status });
@@ -360,7 +366,7 @@ var SOCore = (function () {
   function parsePrice(v) {
     if (typeof v === 'number') return isFinite(v) ? v : null;
     var s = String(v === undefined || v === null ? '' : v).replace(/[$,\s]/g, '');
-    if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+    if (!/^-?(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
     return parseFloat(s);
   }
 
@@ -638,7 +644,7 @@ var SOCalc = (function () {
     var d = isoToSerial(s);
     if (!isNaN(d)) return d;
     var c = s.replace(/[$,\s]/g, '');
-    return /^-?\d+(\.\d+)?$/.test(c) ? parseFloat(c) : NaN;
+    return /^-?(\d+(\.\d*)?|\.\d+)$/.test(c) ? parseFloat(c) : NaN;
   }
 
   function round(n, dp) { var f = Math.pow(10, dp); return Math.round(n * f) / f; }
@@ -661,14 +667,23 @@ var SOCalc = (function () {
     return isNaN(n) ? null : n;
   }
 
-  function counta(d, from, to, na) {
-    var typed = 0, calc = 0;
+  // invoice columns: no longer shown on the SO page, so nobody can fill them; they are left out of the material %
+  var retired = null;
+  function RETIRED_KEYS() {
+    if (retired) return retired;
+    var a = Core.BY_KEY.invoice_received_finance.index, b = Core.BY_KEY.diff_updated_po_invoice.index;
+    retired = Core.FIELDS.filter(function (f) { return f.index >= a && f.index <= b && !f.calc; }).map(function (f) { return f.key; });
+    return retired;
+  }
+  function counta(d, from, to, na, skip) {
+    var typed = 0, calc = 0, left = 0;
     Core.FIELDS.forEach(function (f) {
       if (f.index < from || f.index > to) return;
+      if (skip && skip.indexOf(f.key) >= 0) { left++; return; }   // retired columns are not part of the bar at all
       // formula cells count as non-empty, as COUNTA does; fields that do not apply (na) count as done
       if (f.calc) calc++; else if (!blank(d[f.key]) || (na && na.indexOf(f.key) >= 0)) typed++;
     });
-    return { n: typed + calc, cols: to - from + 1 };
+    return { n: typed + calc, cols: to - from + 1 - left };
   }
 
   function rowCalc(d, ctx) {
@@ -683,7 +698,7 @@ var SOCalc = (function () {
 
     function bar(from, to) {
       if (blank(d.part_no)) return text('');
-      var c = counta(d, from, to, custSupplied ? Core.CUSTOMER_SUPPLIED_NA : null);
+      var c = counta(d, from, to, custSupplied ? Core.CUSTOMER_SUPPLIED_NA : null, RETIRED_KEYS());
       return text(c.n === 0 ? '0%' : fmtPct(c.n / c.cols));
     }
     out.so_release_status_bar = function () { return bar(K.part_no.index, K.update_date.index); };       // G..BI
@@ -713,9 +728,9 @@ var SOCalc = (function () {
       if (custSupplied) return text('-');   // nothing to buy, so no weight to order
       var bt = String(d.bar_type === undefined || d.bar_type === null ? '' : d.bar_type), ft = out.req_ft();
       function dia() {
-        var m = String(d.material_code === undefined || d.material_code === null ? '' : d.material_code), i = m.indexOf(' ');
-        if (i < 1) return NaN;
-        return num(m.slice(0, i));
+        var m = String(d.material_code === undefined || d.material_code === null ? '' : d.material_code).trim(), x = m.match(/^[^\s"]+/);
+        if (!x) return NaN;
+        return num(x[0]);
       }
       var inches = typeof ft.value === 'number' ? ft.value * 12 : NaN, x;
       if (bt === 'RD' || bt === 'RD-AL') {
@@ -966,7 +981,7 @@ var SOSub = (function () {
   function addDays(s, n) { return new Date((dayNum(s) + n) * 86400000).toISOString().slice(0, 10); }
   function str(v, max) { return String(v == null ? '' : v).trim().slice(0, max || 200); }
   function dateOrNull(v) { v = str(v, 10); return v === '' ? null : v; }
-  function qtyOf(v) { if (v === '' || v == null) return 0; var n = Number(v); return isFinite(n) ? n : NaN; }
+  function qtyOf(v) { if (v === '' || v == null) return 0; var n = Number(String(v).replace(/[,\s]/g, '')); return isFinite(n) ? n : NaN; }
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
   function shortDate(s) { return s.slice(5).replace('-', '/'); }
 
@@ -974,7 +989,7 @@ var SOSub = (function () {
     var errors = {};
     var out = {
       order_ref: str(o.order_ref, 40), bpo_no: str(o.bpo_no, 40), batch: str(o.batch, 40), po_no: str(o.po_no, 60), so_no: str(o.so_no, 40), part_no: str(o.part_no, 80), ryd_part: str(o.ryd_part, 80),
-      description: str(o.description, 200), revision: str(o.revision, 40), qty: o.qty === '' || o.qty == null ? 0 : Number(o.qty), priority: str(o.priority, 20).toUpperCase() || 'NORMAL', owner: str(o.owner, 80),
+      description: str(o.description, 200), revision: str(o.revision, 40), qty: o.qty === '' || o.qty == null ? 0 : Number(String(o.qty).replace(/[,\s]/g, '')), priority: str(o.priority, 20).toUpperCase() || 'NORMAL', owner: str(o.owner, 80),
       team_member: str(o.team_member, 80), vendor: str(o.vendor, 120), comm_ref: str(o.comm_ref, 300), decision_note: str(o.decision_note, 500),
       so_required: str(o.so_required, 10).toUpperCase() || 'PENDING', sub_required: str(o.sub_required, 10).toUpperCase() || 'PENDING', review_status: str(o.review_status, 60).toUpperCase(),
       blocker_type: str(o.blocker_type, 40), blocker: str(o.blocker, 500), next_action: str(o.next_action, 300), delay_reason: str(o.delay_reason, 500),
@@ -1049,7 +1064,7 @@ var SOSub = (function () {
     if (!done(3)) return at(3, 'Waiting for China quotation', 'Follow up on the China quotation', 'team', team, lastContact && lastContact > ms.rfq ? lastContact : ms.rfq, urgent ? cfg.quoteUrgentDays : cfg.quoteFollowDays);
     if (!done(4)) {
       if (!has('quote_to_rich')) return at(4, 'Quotation with the team, not yet with Rich', 'Ask the team when the quotation goes to Rich', 'team', team, lastContact && lastContact > ms.quote_received ? lastContact : ms.quote_received, cfg.approvalFollowDays);
-      if (/CHANGE/.test(l.review_status || '')) return at(4, 'Rich requested changes', 'Ask the team for the revised quotation', 'team', team, lastContact || ms.quote_to_rich, cfg.approvalFollowDays);
+      if (/CHANGE/.test(l.review_status || '')) return at(4, 'Rich requested changes', 'Ask the team for the revised quotation', 'team', team, lastContact && lastContact > ms.quote_to_rich ? lastContact : ms.quote_to_rich, cfg.approvalFollowDays);
       return at(4, 'Waiting for review and approval', 'Follow up on Rich\'s review and the team\'s approval confirmation', 'team', team + ' / Rich', lastContact && lastContact > ms.quote_to_rich ? lastContact : ms.quote_to_rich, cfg.approvalFollowDays);
     }
     if (!done(5)) return at(5, 'Ready to request the SO', 'Request the Subcontractor SO', 'me', '', today, 0);
@@ -1454,7 +1469,7 @@ var SOLife = (function () {
   function txt(d, k) { var v = d[k]; return v === undefined || v === null ? '' : String(v).trim(); }
   function has(d, k) { var t = txt(d, k); return t !== '' && t !== '-'; }
   function yes(d, k) { return /^(y|yes|true)/i.test(txt(d, k)); }
-  function num(d, k) { var t = txt(d, k).replace(/[$,\s]/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? parseFloat(t) : null; }
+  function num(d, k) { var t = txt(d, k).replace(/[$,\s]/g, ''); return /^-?(\d+(\.\d*)?|\.\d+)$/.test(t) ? parseFloat(t) : null; }
   function mk(y, m, day) { var t = new Date(y, m, day); return t.getFullYear() === y && t.getMonth() === m && t.getDate() === day ? t : null; }
   function parse(s) {
     s = String(s === undefined || s === null ? '' : s).trim(); var m;
@@ -1483,7 +1498,7 @@ var SOLife = (function () {
     var custSupplied = ['steel_type', 'material_code', 'supplier'].some(function (k) { return /CUSTOMER[\s_-]*(SUPPLIED|FURNISHED|PROVIDED)/i.test(txt(d, k)); });
     var quoteNeeded = txt(d, 'req_mat_quote').toUpperCase() !== 'NO' && !stockOK && !custSupplied;
     var quoteRequested = has(d, 'mat_quote_request_date'), quoteReceived = has(d, 'quote_receive_date') || /^(y|stock)/i.test(txt(d, 'quote_received'));
-    var soReq = date(d, 'so_req_date'), soNo = has(d, 'so_no');
+    var soNo = has(d, 'so_no'), soReq = date(d, 'so_req_date') || (/RFS/.test(txt(d, 'status').toUpperCase()) ? today : null);   // 2.RFS = the SO was requested
     var poCreated = has(d, 'po_no_1') || has(d, 'po_receive_date'), poApproved = has(d, 'po_approve_date');
     // a PO recorded anyway (number or approval) is still followed; a stray PO receive date alone is not, for customer-supplied material
     var poNeeded = (!stockOK && !custSupplied) || (custSupplied ? has(d, 'po_no_1') : poCreated) || poApproved;
@@ -1510,7 +1525,7 @@ var SOLife = (function () {
     if (poNeeded && (poApproved || matReceived)) {
       if (matReceived) {
         var rc = date(d, 'mat_receive_date_stockroom');
-        r.matStatus = rc && required && diff(rc, required) > 0 ? 'Late' : 'On Time';
+        r.matStatus = rc && required && diff(rc, required) > 0 ? 'Received Late' : 'On Time';
       } else if (!promised) r.matStatus = 'Unknown';
       else if (diff(today, promised) > 0) r.matStatus = 'Late';
       else if (required && diff(promised, required) > 0) r.matStatus = 'At Risk';
@@ -1533,7 +1548,7 @@ var SOLife = (function () {
       why('warn', 'Marked closed without a close date or evidence');
     } else if (so === 'PENDING' && !progressed) {
       at(1, 'Awaiting Decision', 'Decide whether an SO is needed (Yes or No)', 'me', '', today);
-    } else if (!progressed && (!has(d, 'part_no') || !has(d, 'customer') || !has(d, 'so_qty') || !(custSupplied || steelOK))) {
+    } else if (preSO && (!has(d, 'part_no') || !has(d, 'customer') || !has(d, 'so_qty') || !(custSupplied || steelOK))) {
       var miss = [];
       if (!has(d, 'part_no')) miss.push('part number'); if (!has(d, 'customer')) miss.push('customer'); if (!has(d, 'so_qty')) miss.push('SO quantity');
       if (!(custSupplied || steelOK)) miss.push('steel data (STEEL USAGE)');
@@ -1604,6 +1619,7 @@ var SOLife = (function () {
       if (r.matStatus === 'Late') why('crit', 'Material is late' + (promised ? ' (promised ' + iso(promised) + ')' : ''));
       else if (r.matStatus === 'At Risk') why('warn', 'Material delivery at risk' + (promised && required && diff(promised, required) > 0 ? ': promised ' + plural(diff(promised, required), 'day') + ' after it is needed' : ''));
       else if (r.matStatus === 'Unknown' && r.stage >= 8) why('warn', 'No promised material delivery date');
+      else if (r.matStatus === 'Received Late') why('info', 'Material arrived after it was needed' + (required ? ' (' + iso(required) + ')' : ''));
       if (r.followup && diff(r.followup, today) <= 0) why(diff(r.followup, today) < 0 ? 'warn' : 'info', 'Follow-up ' + (diff(r.followup, today) < 0 ? 'overdue by ' + plural(-diff(r.followup, today), 'day') : 'due today'));
       if (released && poNeeded && !matReceived && !poApproved) why('warn', poCreated ? 'PO approval not recorded' : 'Material PO not recorded');
       if (released && poNeeded && poApproved && !ackDone) why('info', 'Supplier acknowledgment not recorded');
@@ -1998,7 +2014,7 @@ var SOService = (function () {
 
   // Display text of a calculated/typed cell: '' for blank, '-' and error values.
   function dashText(x) { var t = String(x === undefined || x === null ? '' : x).trim(); return t === '-' || t.charAt(0) === '#' ? '' : t; }
-  function dashNum(x) { var t = dashText(x).replace(/[$,\s]/g, ''); if (t === '' || !/^-?\d+(\.\d+)?$/.test(t)) return null; return parseFloat(t); }
+  function dashNum(x) { var t = dashText(x).replace(/[$,\s]/g, ''); if (t === '' || !/^-?(\d+(\.\d*)?|\.\d+)$/.test(t)) return null; return parseFloat(t); }
 
   function buildDashboard(adapter, email, req) {
     var K = Core.BY_KEY;
@@ -2376,7 +2392,7 @@ var SOPg = (function () {
         var row = findRow(rowNumber);
         if (!row) return;
         rows.splice(rows.indexOf(row), 1);
-        ops.push({ type: 'delete', id: row.id });
+        ops.push({ type: 'delete', id: row.id, expect: row.pending ? null : row.updatedAt });   // refused if someone changed it since it was read
       },
 
       audit: function (e) {
@@ -2558,7 +2574,7 @@ var SOMcp = (function () {
       if (a.status && str(r.status) !== a.status) return false;
       if (a.customer && segOf(r.customer) !== segOf(a.customer)) return false;
       if (a.stage && up(r.stage).indexOf(up(a.stage)) < 0) return false;
-      if (a.overdue_only && !(r.lc && r.lc.daysToDue !== null && r.lc.daysToDue < 0 && OPEN(r))) return false;
+      if (a.overdue_only && !(r.lc && r.lc.final === 'Overdue' && OPEN(r))) return false;
       if (a.waiting_in_status_over_hours !== undefined) { var h = hours(r.statusSince, now); if (h === null || h <= Number(a.waiting_in_status_over_hours)) return false; }
       if (q && [r.so_no, r.part_no, r.customer, r.steelType].map(up).join(' | ').indexOf(q) < 0) return false;
       return true;
@@ -2600,7 +2616,7 @@ var SOMcp = (function () {
       pieces: rows.reduce(function (t, r) { return t + (parseFloat(str(r.qty).replace(/,/g, '')) || 0); }, 0),
       by_status: by(function (r) { return str(r.status); }), by_stage: by(function (r) { return r.stage; }), by_customer: by(function (r) { return segOf(r.customer); }),
       waiting_in_status: waiting,
-      overdue: rows.filter(function (r) { return lc(r).daysToDue !== null && lc(r).daysToDue !== undefined && lc(r).daysToDue < 0; }).length,
+      overdue: rows.filter(function (r) { return lc(r).final === 'Overdue'; }).length,
       due_within_14_days: rows.filter(function (r) { var d = lc(r).daysToDue; return d !== null && d !== undefined && d >= 0 && d <= 14; }).length,
       material_late: rows.filter(function (r) { return lc(r).matStatus === 'Late'; }).length, material_at_risk: rows.filter(function (r) { return lc(r).matStatus === 'At Risk'; }).length,
       action_by_camco_team: rows.filter(function (r) { return lc(r).owner === 'me'; }).length,
@@ -2778,7 +2794,7 @@ var SOOAuth = (function () {
       var h = await hashHex(String(p.refresh_token)), t = await store.getToken(h);
       if (!t || t.kind !== 'refresh' || t.revoked_at || Date.parse(t.expires_at) < cfg.now()) return oauthError(400, 'invalid_grant', 'The refresh token is invalid or expired.');
       if (p.client_id && p.client_id !== t.client_id) return oauthError(400, 'invalid_grant', 'The refresh token was issued to another client.');
-      await store.revokeToken(h);
+      if ((await store.revokeToken(h)) === false) return oauthError(400, 'invalid_grant', 'The refresh token was already used.');   // two refreshes at once: only one wins
       return issue(t, store, cfg);
     }
     return oauthError(400, 'unsupported_grant_type', 'Use authorization_code or refresh_token.');
@@ -2857,9 +2873,10 @@ async function login(req: any) {
   const password = typeof req.password === 'string' ? req.password : '';
   if (!email || !password || password.length > 200 || email.length > 200) return fail('BAD_LOGIN', 'Enter your email and password.');
   if (await recentFailures(email) >= MAX_FAILS) return fail('LOCKED', 'Too many wrong attempts. Try again in ' + FAIL_WINDOW_MIN + ' minutes.');
+  const att = await sb.from('login_attempts').insert({ email, ok: false }).select('id').single();
   const chk = await sb.rpc('check_login', { p_email: email, p_password: password });
   const good = !chk.error && chk.data === true;
-  await sb.from('login_attempts').insert({ email, ok: good });
+  if (good && att.data) await sb.from('login_attempts').update({ ok: true }).eq('id', (att.data as any).id);
   if (!good) return fail('BAD_LOGIN', 'Wrong email or password.');
   const { users, cfg } = await loadUsersAndConfig();
   if (!SOCore.roleFor(email, cfg.editors, cfg.viewers, cfg.admins, users)) return fail('FORBIDDEN', 'This account is not authorised for the application. Ask an admin.');
@@ -2905,6 +2922,13 @@ async function revokeSessions(email: string, keepToken?: string) {
   if (keepToken) q = q.neq('token_hash', await sha256hex(keepToken));
   const r = await q;
   if (r.error) throw new Error(r.error.message);
+  // connector access ends too: the personal connector link and every claude.ai token of this person
+  const now = new Date().toISOString();
+  const l = await sb.from('mcp_links').update({ revoked_at: now }).eq('email', who).is('revoked_at', null);
+  if (l.error) throw new Error(l.error.message);
+  const o = await sb.from('oauth_tokens').update({ revoked_at: now }).eq('email', who).is('revoked_at', null);
+  if (o.error) throw new Error(o.error.message);
+  mcpCache.clear();
 }
 
 // ---- helpers
@@ -3593,6 +3617,11 @@ const SR_RELEASE = ['RELEASED', 'POSSIBLE', 'NOT FOUND', 'ERROR'];
 const SR_FOLDER = ['NEED TO RELEASE', 'RELEASED', 'GONE'];
 const srSo = (s: unknown) => String(s ?? '').trim().toUpperCase().slice(0, 30);
 const srText = (s: unknown, n: number) => String(s ?? '').slice(0, n);
+// A review request stuck in RUNNING for over 2 h (the review PC was switched off or lost the network) is closed as ERROR
+async function srExpireStale() {
+  const cut = new Date(Date.now() - 2 * 3600_000).toISOString();
+  await sb.from('so_review_requests').update({ status: 'ERROR' }).eq('status', 'RUNNING').lt('picked_at', cut);
+}
 async function srAgentOk(req: any) {
   const key = Deno.env.get('SO_REVIEW_AGENT_KEY') || '';
   return key.length >= 32 && typeof req.agentKey === 'string' && (await sha256hex(req.agentKey)) === (await sha256hex(key));
@@ -3612,6 +3641,7 @@ async function srAgentAction(req: any) {
     return { ok: true, now: new Date().toISOString(), records: r.records.map((x: any) => ({ id: x.id, values: x.values, display: x.display })), known };
   }
   if (action === 'srAgentPoll') {
+    await srExpireStale();
     const q = must(await sb.from('so_review_requests').select('*').eq('status', 'QUEUED').order('id').limit(50) as any) as any[];
     if (q.length) { const u = await sb.from('so_review_requests').update({ status: 'RUNNING', picked_at: new Date().toISOString() }).in('id', q.map((x) => x.id)); if (u.error) return fail('SERVER_ERROR', u.error.message); }
     return { ok: true, requests: q };
@@ -3673,6 +3703,7 @@ async function srAction(req: any, email: string, role: string | null) {
     return { ok: true, history: h };
   }
   if (action === 'srRun') {
+    await srExpireStale();
     const open = must(await sb.from('so_review_requests').select('id').eq('kind', 'RUN').in('status', ['QUEUED', 'RUNNING']).limit(1) as any) as any[];
     if (open.length) return { ok: true, queued: false, message: 'A review is already queued or running.' };
     const r = await sb.from('so_review_requests').insert({ kind: 'RUN', requested_by: email }); if (r.error) return fail('SERVER_ERROR', r.error.message);
@@ -3684,6 +3715,7 @@ async function srAction(req: any, email: string, role: string | null) {
     const s = must(await sb.from('so_review_sos').select('so_no,folder_state').eq('so_no', so).limit(1) as any) as any[];
     if (!s.length) return fail('NOT_FOUND', 'SO ' + so + ' has not been reviewed.');
     if (s[0].folder_state !== 'NEED TO RELEASE') return fail('INVALID', 'SO ' + so + ' is not in NEED TO RELEASE any more.');
+    await srExpireStale();
     const open = must(await sb.from('so_review_requests').select('id').eq('kind', 'CONFIRM_RELEASE').eq('so_no', so).in('status', ['QUEUED', 'RUNNING']).limit(1) as any) as any[];
     if (open.length) return { ok: true, queued: false, message: 'Already confirmed; the folder moves on the next run.' };
     const r = await sb.from('so_review_requests').insert({ kind: 'CONFIRM_RELEASE', so_no: so, note: srText(req.note, 500), requested_by: email }); if (r.error) return fail('SERVER_ERROR', r.error.message);
@@ -3791,7 +3823,7 @@ const oauthStore = {
   },
   saveToken: async (h: string, rec: any) => { const r = await sb.from('oauth_tokens').insert({ token_hash: h, ...rec }); if (r.error) throw new Error(r.error.message); },
   getToken: async (h: string) => { const r = must(await sb.from('oauth_tokens').select('*').eq('token_hash', h).limit(1) as any) as any[]; return r[0] || null; },
-  revokeToken: async (h: string) => { await sb.from('oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('token_hash', h); }
+  revokeToken: async (h: string) => { const r = await sb.from('oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('token_hash', h).is('revoked_at', null).select('token_hash'); return !r.error && Array.isArray(r.data) && r.data.length > 0; }
 };
 const OPEN_CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type, authorization, mcp-protocol-version', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const openJson = (obj: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...OPEN_CORS, ...extra } });

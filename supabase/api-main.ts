@@ -56,9 +56,10 @@ async function login(req: any) {
   const password = typeof req.password === 'string' ? req.password : '';
   if (!email || !password || password.length > 200 || email.length > 200) return fail('BAD_LOGIN', 'Enter your email and password.');
   if (await recentFailures(email) >= MAX_FAILS) return fail('LOCKED', 'Too many wrong attempts. Try again in ' + FAIL_WINDOW_MIN + ' minutes.');
+  const att = await sb.from('login_attempts').insert({ email, ok: false }).select('id').single();
   const chk = await sb.rpc('check_login', { p_email: email, p_password: password });
   const good = !chk.error && chk.data === true;
-  await sb.from('login_attempts').insert({ email, ok: good });
+  if (good && att.data) await sb.from('login_attempts').update({ ok: true }).eq('id', (att.data as any).id);
   if (!good) return fail('BAD_LOGIN', 'Wrong email or password.');
   const { users, cfg } = await loadUsersAndConfig();
   if (!SOCore.roleFor(email, cfg.editors, cfg.viewers, cfg.admins, users)) return fail('FORBIDDEN', 'This account is not authorised for the application. Ask an admin.');
@@ -104,6 +105,13 @@ async function revokeSessions(email: string, keepToken?: string) {
   if (keepToken) q = q.neq('token_hash', await sha256hex(keepToken));
   const r = await q;
   if (r.error) throw new Error(r.error.message);
+  // connector access ends too: the personal connector link and every claude.ai token of this person
+  const now = new Date().toISOString();
+  const l = await sb.from('mcp_links').update({ revoked_at: now }).eq('email', who).is('revoked_at', null);
+  if (l.error) throw new Error(l.error.message);
+  const o = await sb.from('oauth_tokens').update({ revoked_at: now }).eq('email', who).is('revoked_at', null);
+  if (o.error) throw new Error(o.error.message);
+  mcpCache.clear();
 }
 
 // ---- helpers
@@ -792,6 +800,11 @@ const SR_RELEASE = ['RELEASED', 'POSSIBLE', 'NOT FOUND', 'ERROR'];
 const SR_FOLDER = ['NEED TO RELEASE', 'RELEASED', 'GONE'];
 const srSo = (s: unknown) => String(s ?? '').trim().toUpperCase().slice(0, 30);
 const srText = (s: unknown, n: number) => String(s ?? '').slice(0, n);
+// A review request stuck in RUNNING for over 2 h (the review PC was switched off or lost the network) is closed as ERROR
+async function srExpireStale() {
+  const cut = new Date(Date.now() - 2 * 3600_000).toISOString();
+  await sb.from('so_review_requests').update({ status: 'ERROR' }).eq('status', 'RUNNING').lt('picked_at', cut);
+}
 async function srAgentOk(req: any) {
   const key = Deno.env.get('SO_REVIEW_AGENT_KEY') || '';
   return key.length >= 32 && typeof req.agentKey === 'string' && (await sha256hex(req.agentKey)) === (await sha256hex(key));
@@ -811,6 +824,7 @@ async function srAgentAction(req: any) {
     return { ok: true, now: new Date().toISOString(), records: r.records.map((x: any) => ({ id: x.id, values: x.values, display: x.display })), known };
   }
   if (action === 'srAgentPoll') {
+    await srExpireStale();
     const q = must(await sb.from('so_review_requests').select('*').eq('status', 'QUEUED').order('id').limit(50) as any) as any[];
     if (q.length) { const u = await sb.from('so_review_requests').update({ status: 'RUNNING', picked_at: new Date().toISOString() }).in('id', q.map((x) => x.id)); if (u.error) return fail('SERVER_ERROR', u.error.message); }
     return { ok: true, requests: q };
@@ -872,6 +886,7 @@ async function srAction(req: any, email: string, role: string | null) {
     return { ok: true, history: h };
   }
   if (action === 'srRun') {
+    await srExpireStale();
     const open = must(await sb.from('so_review_requests').select('id').eq('kind', 'RUN').in('status', ['QUEUED', 'RUNNING']).limit(1) as any) as any[];
     if (open.length) return { ok: true, queued: false, message: 'A review is already queued or running.' };
     const r = await sb.from('so_review_requests').insert({ kind: 'RUN', requested_by: email }); if (r.error) return fail('SERVER_ERROR', r.error.message);
@@ -883,6 +898,7 @@ async function srAction(req: any, email: string, role: string | null) {
     const s = must(await sb.from('so_review_sos').select('so_no,folder_state').eq('so_no', so).limit(1) as any) as any[];
     if (!s.length) return fail('NOT_FOUND', 'SO ' + so + ' has not been reviewed.');
     if (s[0].folder_state !== 'NEED TO RELEASE') return fail('INVALID', 'SO ' + so + ' is not in NEED TO RELEASE any more.');
+    await srExpireStale();
     const open = must(await sb.from('so_review_requests').select('id').eq('kind', 'CONFIRM_RELEASE').eq('so_no', so).in('status', ['QUEUED', 'RUNNING']).limit(1) as any) as any[];
     if (open.length) return { ok: true, queued: false, message: 'Already confirmed; the folder moves on the next run.' };
     const r = await sb.from('so_review_requests').insert({ kind: 'CONFIRM_RELEASE', so_no: so, note: srText(req.note, 500), requested_by: email }); if (r.error) return fail('SERVER_ERROR', r.error.message);
@@ -990,7 +1006,7 @@ const oauthStore = {
   },
   saveToken: async (h: string, rec: any) => { const r = await sb.from('oauth_tokens').insert({ token_hash: h, ...rec }); if (r.error) throw new Error(r.error.message); },
   getToken: async (h: string) => { const r = must(await sb.from('oauth_tokens').select('*').eq('token_hash', h).limit(1) as any) as any[]; return r[0] || null; },
-  revokeToken: async (h: string) => { await sb.from('oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('token_hash', h); }
+  revokeToken: async (h: string) => { const r = await sb.from('oauth_tokens').update({ revoked_at: new Date().toISOString() }).eq('token_hash', h).is('revoked_at', null).select('token_hash'); return !r.error && Array.isArray(r.data) && r.data.length > 0; }
 };
 const OPEN_CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type, authorization, mcp-protocol-version', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const openJson = (obj: unknown, status = 200, extra: Record<string, string> = {}) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...OPEN_CORS, ...extra } });

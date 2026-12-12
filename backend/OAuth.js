@@ -97,7 +97,7 @@ var SOOAuth = (function () {
       var h = await hashHex(String(p.refresh_token)), t = await store.getToken(h);
       if (!t || t.kind !== 'refresh' || t.revoked_at || Date.parse(t.expires_at) < cfg.now()) return oauthError(400, 'invalid_grant', 'The refresh token is invalid or expired.');
       if (p.client_id && p.client_id !== t.client_id) return oauthError(400, 'invalid_grant', 'The refresh token was issued to another client.');
-      await store.revokeToken(h);
+      if ((await store.revokeToken(h)) === false) return oauthError(400, 'invalid_grant', 'The refresh token was already used.');   // two refreshes at once: only one wins
       return issue(t, store, cfg);
     }
     return oauthError(400, 'unsupported_grant_type', 'Use authorization_code or refresh_token.');

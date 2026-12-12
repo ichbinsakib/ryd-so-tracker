@@ -346,7 +346,7 @@ var SOService = (function () {
 
   // Display text of a calculated/typed cell: '' for blank, '-' and error values.
   function dashText(x) { var t = String(x === undefined || x === null ? '' : x).trim(); return t === '-' || t.charAt(0) === '#' ? '' : t; }
-  function dashNum(x) { var t = dashText(x).replace(/[$,\s]/g, ''); if (t === '' || !/^-?\d+(\.\d+)?$/.test(t)) return null; return parseFloat(t); }
+  function dashNum(x) { var t = dashText(x).replace(/[$,\s]/g, ''); if (t === '' || !/^-?(\d+(\.\d*)?|\.\d+)$/.test(t)) return null; return parseFloat(t); }
 
   function buildDashboard(adapter, email, req) {
     var K = Core.BY_KEY;

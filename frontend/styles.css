@@ -452,6 +452,7 @@ dialog table { width: 100%; border-collapse: collapse; } dialog th { text-align:
 body { background: var(--bg); }
 body.has-nav { padding-left: var(--sw); transition: padding-left .22s ease; }
 body.has-nav.nav-collapsed { --sw: 68px; }
+body.has-nav .savebar { left: var(--sw); }
 .shell { display: block; } .shell > .page { max-width: none; }
 .sidenav { position: fixed; top: 0; left: 0; bottom: 0; width: var(--sw); margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: 2px 0 12px rgba(8,16,30,.18); background: linear-gradient(180deg, var(--sb), #0a1424); color: var(--sb-ink); z-index: 40; display: flex; flex-direction: column; flex: none; gap: 0; transition: width .22s ease, transform .22s ease; overflow: hidden; }
 .sidenav[hidden] { display: none; }
@@ -497,6 +498,7 @@ body.has-nav .topbar .brand { display: none; }
 
 @media (max-width: 900px) {
   body.has-nav, body.has-nav.nav-collapsed { padding-left: 0; }
+  body.has-nav .savebar { left: 0; }
   .sidenav { position: fixed; top: 0; bottom: 0; left: 0; width: 250px; margin: 0; padding: 0; transform: translateX(-102%); overflow: hidden; display: flex; flex-direction: column; }
   body.nav-open .sidenav { transform: none; }
   body.nav-open::after { content: ''; position: fixed; inset: 0; background: rgba(8,16,30,.45); z-index: 35; }

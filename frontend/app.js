@@ -94,7 +94,8 @@
   // Escape closes a <dialog> without changing returnValue, so clear it first: otherwise Escape would repeat the last OK.
   // SheetJS turns a Date into an Excel serial in LOCAL time, so a date cell must be local midnight (UTC midnight shows a day early in the US)
   const localMidnight = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
-  function openModal(d) { d.returnValue = ''; d.showModal(); }
+  function openModal(d) { d.returnValue = ''; if (!d.open) d.showModal(); }
+  $('dlg-cancel').addEventListener('click', () => $('dlg').close('cancel'));
   function confirmDialog(title, bodyNode, okLabel, danger) {
     return new Promise((resolve) => {
       const d = $('dlg'); $('dlg-title').textContent = title;
@@ -102,7 +103,8 @@
       const ok = $('dlg-ok'); ok.textContent = okLabel || 'OK'; ok.className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
       d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true });
       openModal(d);
-      if (!danger) ok.focus();   // Enter confirms; for delete-type questions Cancel keeps the focus
+      const first = b.querySelector('input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
+      if (first) first.focus(); else if (!danger) ok.focus();   // Enter confirms; for delete-type questions Cancel keeps the focus
     });
   }
   function banner(id, kind, msg, node) { const b = $(id); b.className = kind; b.replaceChildren(node || msg || ''); }
@@ -200,6 +202,7 @@
   function signOut() {
     if (state.token && !CFG.DEV_MODE) api('logout');
     state.token = null; store('tok', null); state.dash = null; state.current = null; state.dirty = false;
+    state.dashAll = null; state.dashAt = 0; state.dashRaw = null; state.dashListAt = 0; state.stSum = null; state.stSumAt = 0; SC.data = null; RT.data = null; PU.rows = null;
     ['nb-dash', 'nb-inhouse', 'nb-subcon'].forEach((n) => navBadge(n, 0)); $('userchip').hidden = true; $('btn-signout').hidden = true; $('btn-pw').hidden = true; $('btn-refresh').hidden = true; $('refreshed').textContent = '';
     showLogin('');
   }
@@ -238,7 +241,8 @@
     $('dash-title').textContent = 'Inhouse';
     $('dash-sub').textContent = 'Progress of every sales order that is not closed.';
     $('fresh-cards').hidden = state.role === 'viewer'; $('admin-users').hidden = !admin; $('nav-price').hidden = false; $('nav-soreview').hidden = true;   // removed from the menu
-    $('nav-sotracker').hidden = !admin; $('nav-rich').hidden = !admin;   // SO Tracker and Rich's Tracker: admins only $('admin-new').hidden = state.role === 'viewer';
+    $('nav-sotracker').hidden = !admin; $('nav-rich').hidden = !admin;   // SO Tracker and Rich's Tracker: admins only
+    $('admin-new').hidden = state.role === 'viewer';
   }
   function goHome() {
     state.dirty = false; state.current = null; updateSaveBar();
@@ -759,7 +763,7 @@
     const head = ['SO#', 'Part', 'Customer', 'Qty', 'Status', 'Stage', 'Steel', 'Bar', 'Bar size', 'Bars', 'Feet', 'Lbs', 'Due date', 'SO release %', 'Material %'];
     const lines = [head.map(q).join(',')].concat(state.view.map((r) => [norm(r.so_no), norm(r.part_no), norm(r.customer), norm(r.qty), norm(r.status), norm(r.stage), norm(r.steelType), norm(r.barType), norm(r.barSize), r.reqBar === null ? '' : r.reqBar, r.reqFt === null ? '' : r.reqFt, r.reqLbs === null ? '' : r.reqLbs, norm(r.due), r.soBar === null ? '' : r.soBar, r.matBar === null ? '' : r.matBar].map((v) => q(/^[=+@-]/.test(String(v)) ? "'" + v : v)).join(',')));
     const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob); const link = el('a', { href: url, download: 'shop-orders-' + new Date().toISOString().slice(0, 10) + '.csv' });
+    const url = URL.createObjectURL(blob); const link = el('a', { href: url, download: 'shop-orders-' + today() + '.csv' });
     document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   $('btn-csv').onclick = exportCsv;
@@ -861,7 +865,7 @@
     const r = await api('createSO', { changes: ch });
     creating = false; $('new-submit').disabled = false; $('new-submit').textContent = 'Open part check';
     if (r.ok) { staleDash(); const chk = isCheck(r.record); toast(chk ? 'Part check opened.' : (norm(r.record.values.so_no) ? 'SO ' + norm(r.record.values.so_no) : 'SO') + ' opened.'); openRecord(r.record, 'ok', chk ? 'Part check opened. The material needed is on the left. Request the quote on the Material & quote tab, then click Request SO when it is in.' : 'SO opened and added to the sheet. Fill in the rest of the details as they arrive, then print it and upload the scan.'); return; }
-    if (r.code === 'UNAUTHENTICATED') { banner('new-banner', 'err', r.error + ' Your form is still here — sign in again, then click Open SO.'); const h = el('span'); $('new-banner').append(' ', h); renderSignIn(h, (t) => { state.token = t; store('tok', t); banner('new-banner', 'ok', 'Signed in again. Click Open SO to continue.'); }); return; }
+    if (r.code === 'UNAUTHENTICATED') { banner('new-banner', 'err', r.error + ' Your form is still here — sign in again, then click Open part check.'); const h = el('span'); $('new-banner').append(' ', h); renderSignIn(h, (t) => { state.token = t; store('tok', t); banner('new-banner', 'ok', 'Signed in again. Click Open part check to continue.'); }); return; }
     if (r.code === 'INVALID') { banner('new-banner', 'err', r.error); showFieldErrors('nf-', r.fieldErrors); return; }
     banner('new-banner', 'err', (r.error || 'Could not open the SO.') + ' Nothing was created; your answers are still in the form.');
   }
@@ -1131,6 +1135,7 @@
 
   // ---------- one SO: page, tabs, editing
   function openRecord(rec, kind, msg) {
+    state.autoCloseFrom = null;
     state.current = rec; state.dirty = false; state.scans = []; state.tab = tabForStage(lcOf(rec).stage);
     // a file picked on the previous SO must never be uploaded to this one
     $('scan-file').value = ''; $('scan-go').disabled = true; $('scan-msg').textContent = '';
@@ -1332,8 +1337,12 @@
   }
   function onEdit(e) {
     // SO REQUIRED? = NO closes the record: show the status change before saving (the server applies the same rule)
+    if (e.target.dataset.key === 'so_required' && e.target.value !== 'NO' && $('fld-status') && state.autoCloseFrom != null && $('fld-status').value === '4.CLOSE') {
+      const st = $('fld-status'); st.value = state.autoCloseFrom; state.autoCloseFrom = null; st.dispatchEvent(new Event('change', { bubbles: true })); st.dispatchEvent(new Event('input', { bubbles: true }));
+      toast('Status put back to ' + (st.value || 'blank') + '.');
+    }
     if (e.target.dataset.key === 'so_required' && e.target.value === 'NO' && $('fld-status') && $('fld-status').value !== '4.CLOSE') {
-      const st = $('fld-status'); st.value = '4.CLOSE'; st.dispatchEvent(new Event('change', { bubbles: true })); st.dispatchEvent(new Event('input', { bubbles: true }));
+      const st = $('fld-status'); state.autoCloseFrom = st.value; st.value = '4.CLOSE'; st.dispatchEvent(new Event('change', { bubbles: true })); st.dispatchEvent(new Event('input', { bubbles: true }));
       toast('Status set to 4.CLOSE because no SO is required.');
     }
     if (e.target.dataset.key === 'bar_type' || e.target.dataset.key === 'material_code') liveLbs();
@@ -1735,7 +1744,7 @@
   async function loadSubcon() {
     const r = await api('scList', { today: today() });
     if (!r.ok) { if (r.code === 'UNAUTHENTICATED') return showLogin(r.error); banner('sc-banner', 'err', r.error); return; }
-    SC.data = r; renderSubcon();
+    SC.data = r; if ($('view-subcon').hidden && $('view-bpo').hidden) return; renderSubcon();
   }
   // stage groups: the stepper on the order page, the pipeline tiles and the tabs all use these
   const SC_GROUPS = [
@@ -2970,13 +2979,15 @@
     if (t.tagName === 'TEXTAREA' ? (e.ctrlKey || e.metaKey) : (t.tagName === 'INPUT' || t.tagName === 'SELECT')) { e.preventDefault(); submitNew(); } });
   $('new-form').addEventListener('submit', (e) => { e.preventDefault(); submitNew(); });
   // Ctrl+S saves the open SO
-  document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !$('view-detail').hidden && !$('btn-save').disabled) { e.preventDefault(); $('btn-save').click(); } });
+  document.addEventListener('keydown', (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || $('view-detail').hidden) return;
+    e.preventDefault(); if (e.repeat || $('dlg').open || $('btn-save').disabled) return; $('btn-save').click(); });
   $('q').addEventListener('input', () => { clearTimeout(applyView.t); applyView.t = setTimeout(applyView, 150); });
   $('sort').addEventListener('change', (e) => { state.sort = e.target.value; applyView(); });
   const simplePref = true; // every user opens the same simple view; the toggle is per visit, never remembered
   setSimple(simplePref);
   $('btn-view').onclick = () => { setSimple(!state.simple); if (state.dash) applyView(); };
-  $('incl-closed').addEventListener('change', () => loadDashboard());
+  $('incl-closed').addEventListener('change', () => { if (!$('incl-closed').checked && state.chip === '4.CLOSE') state.chip = 'all'; loadDashboard(); });
   $('pg-prev').onclick = () => { state.page--; renderTable(); };
   $('pg-next').onclick = () => { state.page++; renderTable(); };
   $('pg-size').onchange = (e) => { state.pageSize = +e.target.value; state.page = 0; renderTable(); };

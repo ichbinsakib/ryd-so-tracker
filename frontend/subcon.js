@@ -182,7 +182,7 @@ var SOSub = (function () {
   function addDays(s, n) { return new Date((dayNum(s) + n) * 86400000).toISOString().slice(0, 10); }
   function str(v, max) { return String(v == null ? '' : v).trim().slice(0, max || 200); }
   function dateOrNull(v) { v = str(v, 10); return v === '' ? null : v; }
-  function qtyOf(v) { if (v === '' || v == null) return 0; var n = Number(v); return isFinite(n) ? n : NaN; }
+  function qtyOf(v) { if (v === '' || v == null) return 0; var n = Number(String(v).replace(/[,\s]/g, '')); return isFinite(n) ? n : NaN; }
   function plural(n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); }
   function shortDate(s) { return s.slice(5).replace('-', '/'); }
 
@@ -190,7 +190,7 @@ var SOSub = (function () {
     var errors = {};
     var out = {
       order_ref: str(o.order_ref, 40), bpo_no: str(o.bpo_no, 40), batch: str(o.batch, 40), po_no: str(o.po_no, 60), so_no: str(o.so_no, 40), part_no: str(o.part_no, 80), ryd_part: str(o.ryd_part, 80),
-      description: str(o.description, 200), revision: str(o.revision, 40), qty: o.qty === '' || o.qty == null ? 0 : Number(o.qty), priority: str(o.priority, 20).toUpperCase() || 'NORMAL', owner: str(o.owner, 80),
+      description: str(o.description, 200), revision: str(o.revision, 40), qty: o.qty === '' || o.qty == null ? 0 : Number(String(o.qty).replace(/[,\s]/g, '')), priority: str(o.priority, 20).toUpperCase() || 'NORMAL', owner: str(o.owner, 80),
       team_member: str(o.team_member, 80), vendor: str(o.vendor, 120), comm_ref: str(o.comm_ref, 300), decision_note: str(o.decision_note, 500),
       so_required: str(o.so_required, 10).toUpperCase() || 'PENDING', sub_required: str(o.sub_required, 10).toUpperCase() || 'PENDING', review_status: str(o.review_status, 60).toUpperCase(),
       blocker_type: str(o.blocker_type, 40), blocker: str(o.blocker, 500), next_action: str(o.next_action, 300), delay_reason: str(o.delay_reason, 500),
@@ -265,7 +265,7 @@ var SOSub = (function () {
     if (!done(3)) return at(3, 'Waiting for China quotation', 'Follow up on the China quotation', 'team', team, lastContact && lastContact > ms.rfq ? lastContact : ms.rfq, urgent ? cfg.quoteUrgentDays : cfg.quoteFollowDays);
     if (!done(4)) {
       if (!has('quote_to_rich')) return at(4, 'Quotation with the team, not yet with Rich', 'Ask the team when the quotation goes to Rich', 'team', team, lastContact && lastContact > ms.quote_received ? lastContact : ms.quote_received, cfg.approvalFollowDays);
-      if (/CHANGE/.test(l.review_status || '')) return at(4, 'Rich requested changes', 'Ask the team for the revised quotation', 'team', team, lastContact || ms.quote_to_rich, cfg.approvalFollowDays);
+      if (/CHANGE/.test(l.review_status || '')) return at(4, 'Rich requested changes', 'Ask the team for the revised quotation', 'team', team, lastContact && lastContact > ms.quote_to_rich ? lastContact : ms.quote_to_rich, cfg.approvalFollowDays);
       return at(4, 'Waiting for review and approval', 'Follow up on Rich\'s review and the team\'s approval confirmation', 'team', team + ' / Rich', lastContact && lastContact > ms.quote_to_rich ? lastContact : ms.quote_to_rich, cfg.approvalFollowDays);
     }
     if (!done(5)) return at(5, 'Ready to request the SO', 'Request the Subcontractor SO', 'me', '', today, 0);
