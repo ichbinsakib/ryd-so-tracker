@@ -792,8 +792,12 @@
     const grid = (keys) => el('div', { class: 'grid' }, keys.filter((k) => state.intake.keys.includes(k)).map(newField));
     $('new-form').replaceChildren(el('fieldset', {}, el('legend', { text: 'Part check' }), grid(NEW_CHECK)),
       el('details', { class: 'newdetails card' }, el('summary', { text: 'Already have the SO? Add the SO details now (otherwise request the SO after the quote)' }), grid(NEW_SO)));
-    const steps = [['Open part check', 'part, customer, qty']].concat(TAB_DEFS.map((t) => [t[0], ''])).concat([['SO closed', '']]);
-    $('new-steps').replaceChildren(...steps.map(([t, sub], i) => el('li', { class: i === 0 ? 'now' : '' }, el('b', { text: String(i + 1) }), el('span', { text: t }), sub ? el('small', { text: sub }) : '')));
+    // the process in order, grouped by the STATUS the SO has while it is in those steps
+    const steps = ['Open part check'].concat(TAB_DEFS.map((t) => t[0])).concat(['SO closed']);
+    const PHASES = [['1. ANALYSIS', 'part check', [0, 1, 2]], ['2.RFS', 'SO requested', [3]], ['1.ANR', 'SO# received, not released', [4, 5]], ['3.OPEN', 'released to the shop', [6, 7]], ['4.CLOSE', 'done', [8]]];
+    $('new-steps').replaceChildren(...PHASES.map(([st, what, idx], p) => el('li', { class: 'phase' + (p === 0 ? ' now' : '') },
+      el('div', { class: 'phead' }, el('span', { class: 'pst', text: st }), el('small', { text: what })),
+      el('div', { class: 'psteps' }, ...idx.map((i) => el('span', { class: 'pstep' + (i === 0 ? ' now' : '') }, el('b', { text: String(i + 1) }), steps[i]))))));
     banner('new-banner', '', ''); show('view-new');
     // opened from the IR or Raymond section: start with that customer (it can still be changed)
     const cust = $('nf-customer'); if (cust && state.seg !== 'OTHER') cust.value = state.seg;
