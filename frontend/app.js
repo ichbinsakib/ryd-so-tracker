@@ -636,16 +636,17 @@
       el('b', { text: txt }), el('small', { text: 'in ' + WAIT_NAMES[st] }));
   }
   const METRIC_NAMES =Object.fromEntries(METRIC_LIST.map(([k, l]) => [k, 'status ' + l]));
-  const CHIPS = [['all', 'All'], ['mine', 'Needs my action'], ['waiting', 'Waiting on others'], ['soon', 'Due in 14 days'], ['late', 'Overdue'], ['risk', 'Material risk'], ['check', 'Part checks'], ['5.HOLD', 'On hold'], ['4.CLOSE', 'Closed']];
+  const CHIPS = [['all', 'All'], ['mine', 'Needs my action'], ['waiting', 'Waiting on others'], ['soon', 'Due in 14 days'], ['late', 'Overdue'], ['risk', 'Material risk'], ['check', 'Part checks'], ['5.HOLD', 'On hold'], ['nr', 'Not required'], ['4.CLOSE', 'Closed']];
   function chipMatch(r, c) {
     if (c === 'all') return true; if (c === 'mine') return rowOpen(r) && isMine(r); if (c === 'waiting') return rowOpen(r) && isWaiting(r);
     if (c === 'soon') return rowOpen(r) && dueWithin(r, 14); if (c === 'late') return rowOpen(r) && !!r.lc && r.lc.daysToDue !== null && r.lc.daysToDue < 0;
+    if (c === 'nr') return !rowClosed(r) && !!r.lc && r.lc.status === 'Cancelled / Not Required';   // SO REQUIRED? = NO but not closed
     if (c === 'risk') return rowOpen(r) && matRisk(r); if (c === 'check') return rowOpen(r) && /ANALYSIS|ANR/.test(norm(r.status).toUpperCase());
     return norm(r.status).trim() === c;
   }
   function buildChips() {
     const rows = state.dash ? state.dash.rows : [];
-    $('chips').replaceChildren(...CHIPS.filter(([c]) => c !== '4.CLOSE' || $('incl-closed').checked).map(([c, label]) => { const n = rows.filter((r) => chipMatch(r, c)).length;
+    $('chips').replaceChildren(...CHIPS.filter(([c]) => (c !== '4.CLOSE' || $('incl-closed').checked) && (c !== 'nr' || rows.some((r) => chipMatch(r, 'nr')))).map(([c, label]) => { const n = rows.filter((r) => chipMatch(r, c)).length;
       return el('button', { class: 'chip' + (state.chip === c ? ' on' : ''), type: 'button', 'aria-pressed': String(state.chip === c), onclick: () => { state.chip = c; buildChips(); applyView(); } }, label, el('b', { text: String(n) })); }));
   }
   function applyView() {
